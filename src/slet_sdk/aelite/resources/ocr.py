@@ -1,9 +1,10 @@
 import pathlib
+import asyncio
 from io import BytesIO
 from typing import Union
 
 from slet_sdk.core.mixins import BaseResource
-from slet_sdk.aelite.schemas.ocr import OCRResponse, VLOCRResponse
+from slet_sdk.aelite.schemas.ocr import OCRResponse, VLOCRResponse, VLTask
 
 ImageSource = Union[bytes, bytearray, pathlib.Path]
 
@@ -14,6 +15,7 @@ class OCRResource(BaseResource):
         image: ImageSource,
         *,
         combine_line_breaks: bool = False,
+        task: VLTask | None = None,
     ) -> VLOCRResponse:
         """
         Extract text from an image via VL OCR pipeline.
@@ -25,6 +27,9 @@ class OCRResource(BaseResource):
             Supported formats: PNG, JPEG, TIFF, BMP, WEBP.
         combine_line_breaks : bool
             Whether to merge consecutive line breaks in the output.
+        task : VLTask, optional
+            VL task preset (ocr | table | formula | chart | spotting).
+            Defaults to the server's default prompt ("OCR:").
 
         Returns
         -------
@@ -34,24 +39,53 @@ class OCRResource(BaseResource):
         Raises
         ------
         ValueError
-            If the image format is unrecognized or unsupported.
+            If the image format is unrecognized or unsupported,
+            or ``task`` is not a valid VLTask value.
         TypeError
             If ``image`` is not bytes, bytearray, or pathlib.Path.
+        FileNotFoundError
+            If ``image`` is a path that does not exist.
         """
-        files_payload = OCRResource._normalize_image(image)
+        files_payload = await OCRResource._normalize_image(image)
+
+        data = {
+            "pipeline": "vl",
+            "combine_line_breaks": "true" if combine_line_breaks else "false",
+        }
+        if task is not None:
+            data["task"] = VLTask(task).value
 
         return await self._request(
             "POST",
             "/image",
             schema=VLOCRResponse,
-            data={
-                "pipeline": "vl",
-                "combine_line_breaks": "true" if combine_line_breaks else "false",
-            },
+            data=data,
             files=files_payload,
         )
 
-    async def extract_blocks( # DEPRECATED! The recognition quality is too low! Use `extract_text` instead.
+    async def extract_spotting(
+        self,
+        image: ImageSource,
+        *,
+        combine_line_breaks: bool = False,
+    ) -> VLOCRResponse:
+        """
+        Extract text lines together with their coordinates (VL "Spotting:" task).
+
+        Returns
+        -------
+        VLOCRResponse
+            ``spotting`` holds the lines with ``bbox`` / ``polygon`` in pixels of
+            the original image; ``plain_text`` is clean text without location tokens.
+            If the model returned no coordinates, ``spotting`` is empty or ``None``.
+        """
+        return await self.extract_text(
+            image,
+            combine_line_breaks=combine_line_breaks,
+            task=VLTask.spotting,
+        )
+
+    async def extract_blocks(  # DEPRECATED! The recognition quality is too low! Use `extract_text` instead.
         self,
         image: ImageSource,
         *,
@@ -82,7 +116,7 @@ class OCRResource(BaseResource):
         TypeError
             If ``image`` is not bytes, bytearray, or pathlib.Path.
         """
-        files_payload = OCRResource._normalize_image(image)
+        files_payload = await OCRResource._normalize_image(image)
 
         return await self._request(
             "POST",
@@ -96,22 +130,19 @@ class OCRResource(BaseResource):
         )
 
     @staticmethod
-    def _normalize_image(image: ImageSource) -> dict[str, tuple]:
-        files_payload: dict = {}
+    async def _normalize_image(image: ImageSource) -> dict[str, tuple]:
+        if isinstance(image, pathlib.Path):
+            image = await asyncio.to_thread(image.read_bytes)
 
-        if isinstance(image, (bytes, bytearray)):
-            data = bytes(image)
-            ext, mime = OCRResource._detect_format(data)
-            files_payload["file"] = (f"image.{ext}", BytesIO(data), mime)
-        elif isinstance(image, pathlib.Path):
-            files_payload["file"] = (image.name, image.open("rb"))
-        else:
+        if not isinstance(image, (bytes, bytearray)):
             raise TypeError(
                 f"Unsupported image source type: {type(image).__name__}. "
                 "Expected bytes, bytearray, or pathlib.Path."
             )
 
-        return files_payload
+        data = bytes(image)
+        ext, mime = OCRResource._detect_format(data)
+        return {"file": (f"image.{ext}", BytesIO(data), mime)}
 
     @staticmethod
     def _detect_format(data: bytes) -> tuple[str, str]:
@@ -134,4 +165,4 @@ class OCRResource(BaseResource):
         if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
             return "webp", "image/webp"
 
-        raise ValueError(f"Unsupported or unrecognized image format.")
+        raise ValueError("Unsupported or unrecognized image format.")

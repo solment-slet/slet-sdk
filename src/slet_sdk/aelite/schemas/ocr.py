@@ -35,6 +35,26 @@ class OCRResponse(BaseModel):
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+class VLTask(str, Enum):
+    """Preset task prompts of PaddleOCR-VL."""
+    ocr = "ocr"
+    table = "table"
+    formula = "formula"
+    chart = "chart"
+    seal = "seal"
+    spotting = "spotting"
+
+
+class SpottingBlock(BaseModel):
+    text: str
+    bbox: list[int] = Field(description="[x1, y1, x2, y2] in pixels of the original image")
+    polygon: list[list[int]] | None = Field(
+        None,
+        description="4 points [[x, y], ...] in pixels of the original image "
+                    "(top-left, top-right, bottom-right, bottom-left), if the model returned 8 coordinates",
+    )
+
+
 class VLOCRResponse(BaseModel):
     """VL-pipeline response. `parsed` is populated only if the client sends a `response_schema`."""
     pipeline: PipelineType
@@ -49,4 +69,9 @@ class VLOCRResponse(BaseModel):
             "Parsed JSON object. Populated only if a `response_schema`"
             "was provided and the model's response is valid."
         )
+    )
+    spotting: list[SpottingBlock] | None = Field(
+        None,
+        description="Text lines with coordinates. Populated only for the `spotting` task. "
+                    "In this case plain_text contains clean text without location tokens.",
     )
