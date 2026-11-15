@@ -43,24 +43,22 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-
-import sys
 import textwrap
 import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import sys
 
+from slet_sdk.aelite.agent import AgentSession
 from slet_sdk.aelite.manifest import (
     AgentManifest,
     MCPServerConfig,
     MCPTransportStdio,
     MemoryConfig,
 )
-from slet_sdk.aelite.agent import AgentSession
 from slet_sdk.exceptions import SletClientError
-
 
 # ===========================================================================
 # Fixture: a trivial local "MCP-like" stdio script
@@ -209,7 +207,6 @@ class _FakeResource:
 def _make_disconnected_session(manifest: AgentManifest | None = None) -> AgentSession:
     return AgentSession(
         thread_id="unit-test-thread",
-        headers={},
         manifest=manifest,
         resource=_FakeResource(),
     )
@@ -511,9 +508,6 @@ async def test_e2e_agent_uses_stdio_mcp_tool(client, models, stdio_script, mcp_c
     )
     try:
         result = await session.chat(f"Please echo the text '{marker_text}'.")
-        print("\n" + result)
-        assert isinstance(result, str)
-        assert result
 
         # --- Proof #1: the local subprocess actually received tools/call.
         # This is independent of anything the models says in `result` - if

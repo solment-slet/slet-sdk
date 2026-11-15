@@ -1,6 +1,7 @@
 from typing import Literal
 
 from pydantic import BaseModel, Field
+from typing_extensions import Self
 
 from slet_sdk.schemas import ErrorCode
 from slet_sdk.schemas.client_base import ErrorResponse
@@ -273,7 +274,24 @@ class BadGateway(ErrorResponse):
     )
 
 
-class ProviderConnectionError(ErrorResponse):
+class ProviderErrorExtra(BaseModel):
+    provider_base_url: str
+    model: str
+
+
+class ProviderError(ErrorResponse):
+    status: int = 502
+    extra: ProviderErrorExtra
+
+    @classmethod
+    def build(cls, *, provider_base_url: str, model: str, **kwargs) -> Self:
+        return cls(
+            extra=ProviderErrorExtra(provider_base_url=provider_base_url, model=model),
+            **kwargs,
+        )
+
+
+class ProviderConnectionError(ProviderError):
     status: int = 502
     error: str = ErrorCode.PROVIDER_CONNECTION_ERROR
     message: str = Field(
@@ -281,7 +299,7 @@ class ProviderConnectionError(ErrorResponse):
     )
 
 
-class ProviderTimeoutError(ErrorResponse):
+class ProviderTimeoutError(ProviderError):
     status: int = 504
     error: str = ErrorCode.PROVIDER_TIMEOUT_ERROR
     message: str = Field(
@@ -289,12 +307,12 @@ class ProviderTimeoutError(ErrorResponse):
     )
 
 
-class ProviderStatusErrorExtra(BaseModel):
+class ProviderStatusErrorExtra(ProviderErrorExtra):
     upstream_status: int
     upstream_body: dict
 
 
-class ProviderStatusError(ErrorResponse):
+class ProviderStatusError(ProviderError):
     status: int = 502
     error: str = ErrorCode.PROVIDER_STATUS_ERROR
     message: str = Field(
@@ -302,13 +320,25 @@ class ProviderStatusError(ErrorResponse):
     )
     extra: ProviderStatusErrorExtra
 
-    def __init__(self, *, upstream_status: int, upstream_body: dict, **kwargs):
-        kwargs.pop("extra", None)
-        kwargs["extra"] = ProviderStatusErrorExtra(
-            upstream_status=upstream_status,
-            upstream_body=upstream_body,
+    @classmethod
+    def build(  # type: ignore
+        cls,
+        *,
+        provider_base_url: str,
+        model: str,
+        upstream_status: int,
+        upstream_body: dict,
+        **kwargs,
+    ) -> Self:
+        return cls(
+            extra=ProviderStatusErrorExtra(
+                provider_base_url=provider_base_url,
+                model=model,
+                upstream_status=upstream_status,
+                upstream_body=upstream_body,
+            ),
+            **kwargs,
         )
-        super().__init__(**kwargs)
 
 
 # ===========================

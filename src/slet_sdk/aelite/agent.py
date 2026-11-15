@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import os
 import asyncio
 import inspect
 import json
 import mimetypes
+import os
 import uuid
 from dataclasses import dataclass, field
-from urllib.parse import urlencode
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -19,16 +18,17 @@ from typing import (
     TypeVar,
     overload,
 )
+from urllib.parse import urlencode
 
-from websockets.exceptions import ConnectionClosed, InvalidStatus
 from pydantic import BaseModel
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from slet_sdk.aelite.tools import ToolBelt
+from slet_sdk.aelite.types import StreamMode
+from slet_sdk.aelite.utils.device_info import get_device_string
 from slet_sdk.exceptions import SletClientError
 from slet_sdk.schemas import ErrorResponse, ErrorCode
 from slet_sdk.schemas.errors import CallbackError, NetworkError, ProtocolError
-from slet_sdk.aelite.types import StreamMode
-from slet_sdk.aelite.utils.device_info import get_device_string
 
 if TYPE_CHECKING:
     from slet_sdk.aelite.manifest import AgentManifest, ToolConfig, ModelConfig
@@ -696,6 +696,8 @@ class AgentSession:
             elif isinstance(item, StructuredResponse):
                 structured = item.data
 
+        if response_schema is None:
+            return "".join(chunks)
         return self._finalize_structured(structured, response_schema)
 
     @overload

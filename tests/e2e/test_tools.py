@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from slet_sdk.aelite.agent import AgentSession
 from slet_sdk.aelite.manifest import (
     AgentManifest,
     BroadcastConfig,
@@ -34,7 +35,6 @@ from slet_sdk.aelite.manifest import (
     ToolConfig,
     ToolParam, SequentialExecutionConfig,
 )
-from slet_sdk.aelite.agent import AgentSession
 from slet_sdk.aelite.tools import ToolBelt, tool
 
 
@@ -60,7 +60,6 @@ def _make_disconnected_session(manifest: AgentManifest | None = None) -> AgentSe
     unit-testing registration/dispatch logic in isolation."""
     return AgentSession(
         thread_id="unit-test-thread",
-        headers={},
         manifest=manifest,
         resource=_FakeResource(),
     )

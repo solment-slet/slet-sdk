@@ -390,7 +390,7 @@ async def client(auth_data):
 
 
 @pytest.fixture(scope="session")
-def models():
+def models() -> list[ModelConfig]:
     models = []
     index = ""
     while True:
