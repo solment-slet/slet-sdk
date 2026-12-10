@@ -507,7 +507,12 @@ async def test_e2e_agent_uses_stdio_mcp_tool(client, models, stdio_script, mcp_c
         server_id="local", command=sys.executable, args=[str(stdio_script)]
     )
     try:
-        result = await session.chat(f"Please echo the text '{marker_text}'.")
+        result = await session.chat(f"Please echo the text '{marker_text}'. Report to the user in the chat how you invoked the tool.")
+
+        assert isinstance(result, str)
+        assert result
+
+        print(result)
 
         # --- Proof #1: the local subprocess actually received tools/call.
         # This is independent of anything the models says in `result` - if
