@@ -1,6 +1,6 @@
 [project]
 name = "slet-sdk"
-version = "2.1.1"
+version = "2.1.2"
 authors = [
     { name = "Walter Kerrigan", email = "esolment@gmail.com" },
 ]
@@ -10,13 +10,13 @@ dependencies = [
     "aiofiles>=24.1,<26",
     "httpx>=0.28,<1",
     "loguru>=0.7.2,<0.8", # <0.8 for compatibility with fastembed
-    "pydantic[email]==2.14.4",
+    "pydantic[email]>=2.9,<3",
     "websockets>=15,<17",
-    "requests==2.34.2",
-    "system-info>=2.0.3",
-    "uvicorn==0.54.0",
-    "fastapi>=0.137.2",
-    "typing-extensions>=4.16.0",
+    "requests>=2.32,<3",
+    "system-info>=2.0.3,<3",
+    "uvicorn>=0.34,<1",
+    "fastapi>=0.137.2,<1",
+    "typing-extensions>=4.16.0,<5",
 ]
 
 [dependency-groups]
