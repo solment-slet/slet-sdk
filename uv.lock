@@ -2456,7 +2456,7 @@ wheels = [
 
 [[package]]
 name = "slet-sdk"
-version = "2.1.0"
+version = "2.1.2"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
@@ -2494,14 +2494,14 @@ tests = [
 [package.metadata]
 requires-dist = [
     { name = "aiofiles", specifier = ">=24.1,<26" },
-    { name = "fastapi", specifier = ">=0.137.2" },
+    { name = "fastapi", specifier = ">=0.137.2,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "loguru", specifier = ">=0.7.2,<0.8" },
-    { name = "pydantic", extras = ["email"], specifier = "==2.14.3" },
-    { name = "requests", specifier = "==2.34.2" },
-    { name = "system-info", specifier = ">=2.0.3" },
-    { name = "typing-extensions", specifier = ">=4.16.0" },
-    { name = "uvicorn", specifier = "==0.54.0" },
+    { name = "pydantic", extras = ["email"], specifier = ">=2.9,<3" },
+    { name = "requests", specifier = ">=2.32,<3" },
+    { name = "system-info", specifier = ">=2.0.3,<3" },
+    { name = "typing-extensions", specifier = ">=4.16.0,<5" },
+    { name = "uvicorn", specifier = ">=0.34,<1" },
     { name = "websockets", specifier = ">=15,<17" },
 ]
 
