@@ -57,10 +57,10 @@ async def main():
         aelite = client.aelite
 
         # Создание агента
-        session = await aelite.agents.create_agent(manifest)
+        agent = await aelite.agents.create_agent(manifest)
 
         # Создание треда
-        thread = await aelite.threads.create_thread(session.id)
+        thread = await aelite.threads.create_thread(agent.id)
 
         # Подключение к агенту и подагентам
         session = await aelite.connect(thread.id)

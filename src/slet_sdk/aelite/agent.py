@@ -354,9 +354,9 @@ class AgentSession:
                 )
 
     def _register_single_tool(
-            self,
-            fn: Callable[..., Any],
-            declared: dict[str, ToolConfig],
+        self,
+        fn: Callable[..., Any],
+        declared: dict[str, ToolConfig],
     ) -> None:
         name: str = getattr(fn, "_tool_name", None) or fn.__name__
         if name in self._registered_tools:
@@ -377,10 +377,10 @@ class AgentSession:
         self.logger.debug(f"Registered client tool: {name}")
 
     def _check_conformance(
-            self,
-            name: str,
-            fn: Callable[..., Any],
-            contract: ToolConfig,
+        self,
+        name: str,
+        fn: Callable[..., Any],
+        contract: ToolConfig,
     ) -> None:
         """Compare the local implementation's parameters against the
         manifest's declared contract for this tool. Warns (does not raise)
@@ -428,11 +428,11 @@ class AgentSession:
                 )
 
     async def register_mcp_server(
-            self,
-            server_id: str,
-            command: str,
-            args: list[str] | None = None,
-            env: dict[str, str] | None = None,
+        self,
+        server_id: str,
+        command: str,
+        args: list[str] | None = None,
+        env: dict[str, str] | None = None,
     ) -> None:
         """
         Launches a local MCP server as a stdio subprocess and registers it
