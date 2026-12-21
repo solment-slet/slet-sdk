@@ -8,6 +8,7 @@ from slet_sdk.aelite.manifest import AgentManifest
 from slet_sdk.aelite.types import StreamMode
 from slet_sdk.aelite.schemas.threads import ThreadInfo, ThreadPermissions, ThreadCreateResponse
 from slet_sdk.aelite.schemas.agents import AgentInfo, AgentInfoWithManifest
+from slet_sdk.aelite.exceptions import ManifestNotAvailableError
 
 
 # Sub Resources for AeliteResource
@@ -71,13 +72,27 @@ class AeliteResource(BaseResource):
         Raises:
             TypeError: Если ``thread_id`` передан в неподдерживаемом типе
                 (не ``str``, ``dict`` или ``ThreadInfo``).
+            ManifestNotAvailableError: Если ``manifest`` не передан, а сервер
+                вернул тред без манифеста (нет прав ``read_manifest``).
         """
 
         if manifest is None:
-            thread = await self.threads.get_thread(
-                UUID(session_id) if not isinstance(session_id, UUID) else session_id,
-            )
+            if isinstance(session_id, ThreadInfo):
+                thread_id = session_id.id
+            elif isinstance(session_id, UUID):
+                thread_id = session_id
+            elif isinstance(session_id, dict):
+                raise ValueError("manifest= is required when session_id is a dict")
+            else:
+                thread_id = UUID(session_id)
+            thread = await self.threads.get_thread(thread_id)
             manifest = thread.manifest
+            if manifest is None:
+                raise ManifestNotAvailableError(
+                    f"Thread {thread.id} was returned without a manifest: "
+                    "the 'read_manifest' permission is required, "
+                    "or pass manifest= explicitly."
+                )
 
         if isinstance(session_id, ThreadCreateResponse):
             id_map = session_id.session_ids

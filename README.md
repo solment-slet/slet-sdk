@@ -1,3 +1,9 @@
+## Запуск offline тестов
+
+```bash
+uv run pytest tests_offline
+```
+
 ## Запуск e2e тестов
 
 Предварительно запустите `Redis` на порту `:6379`

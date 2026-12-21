@@ -256,7 +256,7 @@ class SletClient:
                 and attempt == 0
                 and self.refresh_token
             ):
-                err_data = self._parse_json(resp, allow_fail=True)
+                err_data = self._parse_error_body(resp)
                 if err_data.get("error") == ErrorCode.INVALID_ACCESS_TOKEN:
                     await self.refresh_if_stale(sent_token)
                     continue
@@ -321,15 +321,31 @@ class SletClient:
                 )
             )
 
+    @staticmethod
+    def _parse_error_body(resp: httpx.Response) -> dict:
+        """Тело ошибки как dict; {} если это не JSON-объект."""
+        try:
+            data = resp.json()
+        except ValueError:  # JSONDecodeError и UnicodeDecodeError
+            return {}
+        return data if isinstance(data, dict) else {}
+
     def _build_error(self, resp: httpx.Response) -> ErrorResponse:
-        data = self._parse_json(resp, allow_fail=True)
-        return ErrorResponse(
-            status=resp.status_code,
-            error=data.get("error", ErrorCode.VALIDATION_ERROR),
-            message=data.get("message", resp.text),
-            extra=data.get("extra", {}),
-            trace_id=data.get("trace_id", None),
-        )
+        data = self._parse_error_body(resp)
+        try:
+            return ErrorResponse(
+                status=resp.status_code,
+                error=data.get("error", ErrorCode.VALIDATION_ERROR),
+                message=data.get("message", resp.text),
+                extra=data.get("extra", {}),
+                trace_id=data.get("trace_id", None),
+            )
+        except ValidationError:
+            return ErrorResponse(
+                status=resp.status_code,
+                error=ErrorCode.VALIDATION_ERROR,
+                message=resp.text,
+            )
 
     # ------------------ Auth ------------------
 
