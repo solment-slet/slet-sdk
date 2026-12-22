@@ -249,10 +249,10 @@ class AeliteResource(BaseResource):
                     )
                     session.sub[sub_manifest.id] = sub_session
             except BaseException:
-                self.logger.exception(
-                    f"An unhandled exception occurred during initialization or connection to sub‑agents."
-                )
-                await session.disconnect_all()
+                try:
+                    await session.disconnect_all()
+                except Exception:
+                    self.logger.exception("Cleanup after failed initialization also failed")
                 raise
 
         return session

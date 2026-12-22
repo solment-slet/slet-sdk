@@ -281,22 +281,48 @@ class AgentSession:
         """
         self._manual_disconnect = True
         self._is_connected = False
+        errors: list[Exception] = []
 
-        await self._cancel_listener()
+        try:
+            await self._cancel_listener()
+        except Exception as e:
+            errors.append(e)
+
         self._cleanup_queues(NetworkError(message="Disconnected by client."))
 
         for server_id in list(self._mcp_stdio_servers):
-            await self.unregister_mcp_server(server_id)
+            try:
+                await self.unregister_mcp_server(server_id)
+            except Exception as e:
+                errors.append(e)
 
         if self.websocket:
-            await self.websocket.close()
-            self.logger.info("Disconnected from agent")
+            try:
+                await self.websocket.close()
+                self.logger.info("Disconnected from agent")
+            except Exception as e:
+                errors.append(e)
+
+        if errors:
+            raise ExceptionGroup(f"Errors while disconnecting {self.thread_id}", errors)
 
     async def disconnect_all(self) -> None:
         """Recursively disconnects the entire sub-agent tree, then the current session."""
+        errors: list[Exception] = []
+
         for sub_session in self.sub.values():
-            await sub_session.disconnect_all()
-        await self.disconnect()
+            try:
+                await sub_session.disconnect_all()
+            except Exception as e:
+                errors.append(e)
+
+        try:
+            await self.disconnect()
+        except Exception as e:
+            errors.append(e)
+
+        if errors:
+            raise ExceptionGroup(f"Failed to disconnect session {self.thread_id}", errors)
 
     # ------------------------------------------------------------------
     # Tool registration

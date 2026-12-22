@@ -87,11 +87,6 @@ async def test_connect_generates_a_device_name_when_none_is_given(client, ws, tr
     assert ws.connect_calls[0].query.get("device")
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="_build_session_tree: if a sub-agent fails to connect, the already-connected parent "
-    "sessions are neither closed nor returned, so their sockets and listeners leak.",
-)
 async def test_failed_sub_agent_connection_does_not_leak_the_parent(client, ws):
     client.refresh_token = None
     ws.plan(FakeWebSocket(), ws_rejection(403))
