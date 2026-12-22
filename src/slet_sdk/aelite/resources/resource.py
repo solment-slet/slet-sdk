@@ -16,6 +16,7 @@ from .agents import AgentsResource
 from .threads import ThreadsResource
 from .tts import TTSResource
 from .ocr import OCRResource
+from ..utils.device_info import get_device_string
 
 
 class AeliteResource(BaseResource):
@@ -111,7 +112,7 @@ class AeliteResource(BaseResource):
             manifest,
             id_map,
             recursion=recursion,
-            device=device,
+            device=get_device_string() if device is None else device,
             stream_mode=stream_mode,
         )
 

@@ -82,11 +82,6 @@ async def test_connect_to_a_thread_whose_manifest_is_hidden_gives_a_clear_error(
         await client.aelite.connect(tid)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="connect() documents that `device` is generated automatically when omitted, but the "
-    "resource passes device=None explicitly, which overrides AgentSession's default.",
-)
 async def test_connect_generates_a_device_name_when_none_is_given(client, ws, track):
     track(await client.aelite.connect("t1", manifest=manifest()))
     assert ws.connect_calls[0].query.get("device")
