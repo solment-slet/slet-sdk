@@ -76,6 +76,10 @@ async def test_matching_implementation_is_silent(open_session, logger):
 async def test_declared_but_unimplemented_tool_is_flagged(open_session, logger):
     s = await open_session(declared_manifest(), connect=False)
     s.register_tools([])
+    # register_tools() itself stays silent: more batches may follow
+    assert not logger.has("warning", "no local implementation")
+
+    s._warn_missing_tools()
     assert logger.has("warning", "'search'", "no local implementation")
 
 

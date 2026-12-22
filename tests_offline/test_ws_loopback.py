@@ -115,11 +115,6 @@ async def test_abnormal_close_triggers_a_real_reconnect(track):
             await client.close()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Real-library confirmation of the graceful-close defect: after close code 1000 the listener "
-    "ends silently, the session still says it is connected and chat() never returns.",
-)
 async def test_graceful_close_by_server_must_not_hang_chat(track):
     async def handler(connection, n):
         await connection.recv()

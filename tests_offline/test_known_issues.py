@@ -99,11 +99,6 @@ async def test_failed_sub_agent_connection_does_not_leak_the_parent(client, ws):
 # ------------------------------------------------------------------ AgentSession
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="set_stream_mode() only sends the event; session.stream_mode and the connect URL keep the old "
-    "value, so a reconnect silently goes back to the original mode.",
-)
 async def test_set_stream_mode_survives_a_reconnect(open_session, ws):
     s = await open_session(manifest())
     await s.set_stream_mode("message")
@@ -114,13 +109,6 @@ async def test_set_stream_mode_survives_a_reconnect(open_session, ws):
     assert ws.connect_calls[1].query["stream_mode"] == ["message"]
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="_listen_loop ends silently when the server closes the connection gracefully (code 1000): "
-    "`async for` just stops, nothing marks the session disconnected, nothing reconnects and every "
-    "pending chat()/stream() waits forever. (Reproduced against the real `websockets` library too, "
-    "see test_ws_loopback.py.)",
-)
 async def test_graceful_server_close_does_not_leave_requests_hanging(open_session, ws):
     s = await open_session(manifest())
     s.max_reconnect_attempts = 1
@@ -134,11 +122,6 @@ async def test_graceful_server_close_does_not_leave_requests_hanging(open_sessio
         task.cancel()
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="_reconnect_loop only treats SletClientError 401/403 as fatal, but a rejected handshake "
-    "surfaces as websockets' InvalidStatus, so a revoked session is retried max_reconnect_attempts times.",
-)
 async def test_rejected_handshake_during_reconnect_stops_early(client, server, open_session, ws):
     server.on("POST", REFRESH, reply({"access_token": make_jwt(), "refresh_token": "r", "token_type": "bearer"}))
     s = await open_session(manifest())
@@ -152,11 +135,6 @@ async def test_rejected_handshake_during_reconnect_stops_early(client, server, o
     assert len(ws.connect_calls) <= 3  # initial + one attempt (which itself retries once)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="register_tools() warns about every declared-but-missing tool after *each* call, so "
-    "registering tools in several batches produces false alarms for the later batches.",
-)
 async def test_registering_tools_in_batches_does_not_warn_prematurely(open_session, logger):
     @tool
     def first():
@@ -172,11 +150,6 @@ async def test_registering_tools_in_batches_does_not_warn_prematurely(open_sessi
     assert logger.messages("warning") == []
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="_invoke_callback reports exceptions of *sync* callbacks to on_error as CallbackError, "
-    "but an async callback runs in a bare task, so its exception never reaches on_error.",
-)
 async def test_exception_in_async_callback_reaches_on_error(open_session, ws):
     s = await open_session(manifest())
     errors = []

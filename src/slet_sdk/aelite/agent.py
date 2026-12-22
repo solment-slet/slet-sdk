@@ -170,15 +170,10 @@ class AgentSession:
         ws_base = self._resource.base_ws_url
         base_url = self._resource.base_url
         self.device = device
-        self.stream_mode = stream_mode
+        self.stream_mode = StreamMode(stream_mode)
         self.http_url = base_url
         self.ws_url = ws_base
-        params = {"stream_mode": StreamMode(stream_mode).value}
-        if device:
-            params["device"] = device
-        self._ws_connect_url = (
-            f"{self.ws_url}/agents/ws/{self.thread_id}?{urlencode(params)}"
-        )
+        self._models: list[dict] | None = None
 
         self.websocket = None
         self.logger = self._resource.logger
@@ -198,6 +193,8 @@ class AgentSession:
         self.stream_unsolicited: bool = False
 
         # --- Callbacks ---
+        # Strong refs to running async-callback tasks (the loop only keeps weak ones)
+        self._callback_tasks: set[asyncio.Task] = set()
         self._add_callbacks_attributes()
 
         # --- Client tool registry ---
@@ -222,6 +219,9 @@ class AgentSession:
         # Buffers for unsolicited messages (stream_unsolicited=False),
         # one per msg_id.
         self._unsolicited_buffers: dict[str, list[StreamItem]] = {}
+
+        # Names of declared-but-unregistered client tools we've already warned about
+        self._warned_missing_tools: set[str] = set()
 
         # --- Reconnect settings ---
         self.max_reconnect_attempts: int = (
@@ -256,17 +256,10 @@ class AgentSession:
             self._listener_task = asyncio.create_task(self._listen_loop())
             self.logger.info(f"Connected to agent at {self.ws_url}")
 
-        except InvalidStatus as e:
+        except SletClientError as e:
             self.logger.error(f"Failed to connect to agent: {e}")
-            err = SletClientError(
-                ErrorResponse(
-                    status=e.response.status_code,
-                    error=ErrorCode.WEBSOCKET_ERROR,
-                    message=str(e),
-                )
-            )
-            self._invoke_callback(self.on_error, err)
-            raise err from e
+            self._invoke_callback(self.on_error, e)
+            raise
 
         except Exception as e:
             self.logger.error(f"Unexpected connect error: {e}")
@@ -370,15 +363,6 @@ class AgentSession:
             else:
                 self._register_single_tool(item, declared)
 
-        if declared:
-            missing = declared.keys() - self._registered_tools.keys()
-            for name in missing:
-                self.logger.warning(
-                    f"Client tool '{name}' is declared in the manifest but has no "
-                    f"local implementation registered - calls to it will fail "
-                    f"with 'not registered on client'."
-                )
-
     def _register_single_tool(
         self,
         fn: Callable[..., Any],
@@ -401,6 +385,21 @@ class AgentSession:
 
         self._registered_tools[name] = fn
         self.logger.debug(f"Registered client tool: {name}")
+
+    def _warn_missing_tools(self) -> None:
+        """Warn (once per tool) about client tools declared in the manifest
+        that still have no local implementation. Called right before a request
+        that could trigger them, i.e. when registration is expected to be done."""
+        if self.manifest is None:
+            return
+        declared = {t.name for t in self.manifest.tools if t.type == "client"}
+        for name in sorted(declared - self._registered_tools.keys() - self._warned_missing_tools):
+            self._warned_missing_tools.add(name)
+            self.logger.warning(
+                f"Client tool '{name}' is declared in the manifest but has no "
+                f"local implementation registered - calls to it will fail "
+                f"with 'not registered on client'."
+            )
 
     def _check_conformance(
         self,
@@ -633,6 +632,7 @@ class AgentSession:
                 NetworkError(message="Cannot send message: not connected.")
             )
 
+        self._warn_missing_tools()
         msg_id = str(uuid.uuid4())
         queue: asyncio.Queue[_QueueItem] = asyncio.Queue()
         self._response_queues[msg_id] = queue
@@ -893,6 +893,7 @@ class AgentSession:
         if not self._is_connected:
             raise ConnectionError("Not connected.")
 
+        self._warn_missing_tools()
         msg_id = str(uuid.uuid4())
         event: dict[str, Any] = {
             "type": "trigger",
@@ -925,8 +926,9 @@ class AgentSession:
         if not self._is_connected:
             raise ConnectionError("Not connected.")
 
-        event = {"type": "set_stream_mode", "mode": stream_mode}
-        await self.send(json.dumps(event))
+        mode = StreamMode(stream_mode)
+        await self.send(json.dumps({"type": "set_stream_mode", "mode": mode.value}))
+        self.stream_mode = mode
 
     async def set_models(self, models: list[ModelConfig]) -> None:
         """
@@ -958,11 +960,16 @@ class AgentSession:
         if not self._is_connected:
             raise ConnectionError("Not connected.")
 
-        event = {
-            "type": "set_models",
-            "models": [m.model_dump(mode="json") for m in models],
-        }
-        await self.send(json.dumps(event))
+        dumped = [m.model_dump(mode="json") for m in models]
+        await self.send(json.dumps({"type": "set_models", "models": dumped}))
+        self._models = dumped
+
+    @property
+    def _ws_connect_url(self) -> str:
+        params = {"stream_mode": self.stream_mode.value}
+        if self.device:
+            params["device"] = self.device
+        return f"{self.ws_url}/agents/ws/{self.thread_id}?{urlencode(params)}"
 
     # ------------------------------------------------------------------
     # Helper private methods
@@ -1014,13 +1021,27 @@ class AgentSession:
         Called both for the initial connect and for every reconnect attempt,
         so a long-lived session never reuses a stale token.
         """
-        self.websocket = await self._resource._connect_ws(
-            self._ws_connect_url,
-            ping_interval=20,
-            ping_timeout=20,
-            close_timeout=10,
-            max_size=None,
-        )
+        try:
+            self.websocket = await self._resource._connect_ws(
+                self._ws_connect_url,
+                ping_interval=20,
+                ping_timeout=20,
+                close_timeout=10,
+                max_size=None,
+            )
+        except InvalidStatus as e:
+            raise SletClientError(
+                ErrorResponse(
+                    status=e.response.status_code,
+                    error=ErrorCode.WEBSOCKET_ERROR,
+                    message=str(e),
+                )
+            ) from e
+
+        if self._models:
+            # именно websocket.send: self.send() во время реконнекта
+            # ждёт _reconnect_event, и получится deadlock
+            await self.websocket.send(json.dumps({"type": "set_models", "models": self._models}))
 
     def _add_callbacks_attributes(self) -> None:
         """
@@ -1168,6 +1189,21 @@ class AgentSession:
                     queue = self._response_queues.get(data.get("msg"))
                     if queue is not None:
                         queue.put_nowait(_Error(err))
+
+            # Итерация закончилась без исключения: сервер закрыл соединение
+            # корректно (код 1000/1001). websockets в этом случае не бросает
+            # ConnectionClosedOK из __aiter__, а просто останавливает цикл.
+            if not self._manual_disconnect:
+                code = getattr(self.websocket, "close_code", None)
+                reason = getattr(self.websocket, "close_reason", "") or ""
+                self.logger.warning(
+                    f"WebSocket closed by server (code={code}, reason={reason!r})"
+                )
+                await self._on_listener_failure(
+                    NetworkError(
+                        message=f"WebSocket closed by server (code={code}): {reason}"
+                    )
+                )
 
         except ConnectionClosed as e:
             self.logger.warning(f"WebSocket closed: {e}")
@@ -1383,50 +1419,63 @@ class AgentSession:
         """
         Safely invokes a callback in the current event loop.
 
-        - Async functions are scheduled via ``asyncio.create_task()``.
+        - Async functions are scheduled as a task; an exception raised inside
+          is reported to ``on_error`` just like for sync callbacks.
         - Sync functions are called directly.
 
         .. warning::
             Synchronous callbacks run in the event loop thread.
             Blocking operations in them will stall ``_listen_loop``.
             Use async callbacks whenever possible.
-
-        Parameters
-        ----------
-        callback:
-            The callable or ``None``.
-        *args:
-            Arguments for the callback.
         """
         if not callback:
             return
 
+        if inspect.iscoroutinefunction(callback):
+            self._spawn_callback_task(self._run_async_callback(callback, *args))
+            return
+
         try:
-            if inspect.iscoroutinefunction(callback):
-                asyncio.create_task(callback(*args))
-            else:
-                name = getattr(callback, "__name__", repr(callback))
-                self.logger.debug(
-                    f"{name} is a sync callback. "
-                    "Make sure it does not perform any blocking operations."
-                )
-                callback(*args)
-
+            name = getattr(callback, "__name__", repr(callback))
+            self.logger.debug(
+                f"{name} is a sync callback. "
+                "Make sure it does not perform any blocking operations."
+            )
+            callback(*args)
         except Exception as e:
-            self.logger.error(f"Error invoking callback {callback}: {e}")
+            self._report_callback_error(callback, e)
 
-            # Avoid recursion: don't call on_error from on_error itself
-            if self.on_error is not None and callback is not self.on_error:
-                try:
-                    cb_error = SletClientError(
-                        CallbackError(message=str(e)),
-                    )
-                    if inspect.iscoroutinefunction(self.on_error):
-                        asyncio.create_task(self.on_error(cb_error))
-                    else:
-                        self.on_error(cb_error)
-                except Exception as inner_e:
-                    self.logger.error(f"Error in on_error callback: {inner_e}")
+    async def _run_async_callback(self, callback: Callable[..., Any], *args: Any) -> None:
+        """Runs an async callback and routes its exception to ``on_error``
+        (a bare task would swallow it)."""
+        try:
+            await callback(*args)
+        except Exception as e:  # CancelledError is BaseException and passes through
+            self._report_callback_error(callback, e)
+
+    def _spawn_callback_task(self, coro: Awaitable[None]) -> None:
+        task = asyncio.create_task(coro)
+        self._callback_tasks.add(task)
+        task.add_done_callback(self._callback_tasks.discard)
+
+    def _report_callback_error(self, callback: Callable[..., Any], exc: Exception) -> None:
+        """Logs a callback failure and forwards it to ``on_error`` as a
+        ``CallbackError``. A failing ``on_error`` is only logged, never re-reported,
+        so there is no recursion."""
+        self.logger.error(f"Error invoking callback {callback}: {exc}")
+
+        on_error = self.on_error
+        if on_error is None or callback == on_error:
+            return
+
+        cb_error = SletClientError(CallbackError(message=str(exc)))
+        try:
+            if inspect.iscoroutinefunction(on_error):
+                self._spawn_callback_task(self._run_async_callback(on_error, cb_error))
+            else:
+                on_error(cb_error)
+        except Exception as inner_e:
+            self.logger.error(f"Error in on_error callback: {inner_e}")
 
     async def _make_unsolicited_generator(
         self,
