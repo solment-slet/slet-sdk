@@ -238,15 +238,22 @@ class AeliteResource(BaseResource):
         await session.connect()
 
         if recursion:
+            try:
             # Рекурсия по подагентам
-            for sub_manifest in manifest.sub_agents:
-                sub_session = await self._build_session_tree(
-                    sub_manifest,
-                    session_id_map,
-                    device=device,
-                    stream_mode=stream_mode,
+                for sub_manifest in manifest.sub_agents:
+                    sub_session = await self._build_session_tree(
+                        sub_manifest,
+                        session_id_map,
+                        device=device,
+                        stream_mode=stream_mode,
+                    )
+                    session.sub[sub_manifest.id] = sub_session
+            except BaseException:
+                self.logger.exception(
+                    f"An unhandled exception occurred during initialization or connection to sub‑agents."
                 )
-                session.sub[sub_manifest.id] = sub_session
+                await session.disconnect_all()
+                raise
 
         return session
 
