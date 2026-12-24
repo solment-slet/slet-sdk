@@ -7,6 +7,8 @@ from slet_sdk.aelite.schemas.agents import (
     AgentInfoWithManifest,
     GetUserAgentsResponse,
 )
+from slet_sdk.aelite.manifest_edit import ManifestEdit
+from slet_sdk.aelite.schemas.manifest import AgentManifestPatchRequest
 
 
 class AgentsResource(BaseResource):
@@ -52,3 +54,29 @@ class AgentsResource(BaseResource):
             f"/agents/{agent_id}",
             schema=AgentInfoWithManifest,
         )
+
+    async def patch_manifest(
+        self, agent_id: UUID, payload: AgentManifestPatchRequest,
+    ) -> AgentInfoWithManifest:
+        """Low-level partial update; prefer ``edit_manifest``."""
+        return await self._request(
+            "PATCH",
+            f"/agents/{agent_id}/manifest",
+            body=payload.model_dump(mode="json"),  # keep explicit nulls in ops
+            schema=AgentInfoWithManifest,
+        )
+
+    def edit_manifest(self, agent_id: UUID) -> ManifestEdit[AgentInfoWithManifest]:
+        """Edit an agent manifest. Requires 'deploy' and 'view_manifest'."""
+        current: dict = {}
+
+        async def load():
+            agent = current["agent"] = await self.get_agent(agent_id)
+            return agent.manifest, agent.version
+
+        async def save(ops, version, functions):
+            return await self.patch_manifest(
+                agent_id, AgentManifestPatchRequest(ops=ops, base_version=version),
+            )
+
+        return ManifestEdit(load, save, lambda: current["agent"])

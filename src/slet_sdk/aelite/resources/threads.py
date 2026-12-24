@@ -14,6 +14,14 @@ from slet_sdk.aelite.schemas.threads import (
     ThreadUpdate,
     ThreadCreateResponse,
 )
+from slet_sdk.aelite.manifest_edit import ManifestEdit
+from slet_sdk.aelite.exceptions import ManifestNotAvailableError
+from slet_sdk.aelite.schemas.manifest import (
+    AgentUpdateMode,
+    ThreadConnectionInfo,
+    ThreadManifestPatchRequest,
+    ThreadManifestPatchResponse,
+)
 
 
 class ThreadsResource(BaseResource):
@@ -147,3 +155,53 @@ class ThreadsResource(BaseResource):
             f"/threads/{thread_id}/history",
             schema=ThreadWithHistory,
         )
+
+    async def get_connection_info(self, thread_id: UUID) -> ThreadConnectionInfo:
+        """Minimal manifest needed to connect. Requires only 'connect'."""
+        return await self._request(
+            "GET",
+            f"/threads/{thread_id}/connection",
+            schema=ThreadConnectionInfo,
+        )
+
+    async def patch_manifest(
+        self, thread_id: UUID, payload: ThreadManifestPatchRequest,
+    ) -> ThreadManifestPatchResponse:
+        """Low-level partial update; prefer ``edit_manifest``."""
+        return await self._request(
+            "PATCH",
+            f"/threads/{thread_id}/manifest",
+            body=payload.model_dump(mode="json"),  # keep explicit nulls in ops
+            schema=ThreadManifestPatchResponse,
+        )
+
+    def edit_manifest(
+        self, thread_id: UUID, *, agent: AgentUpdateMode = "skip",
+    ) -> ManifestEdit[ThreadManifestPatchResponse]:
+        """
+        Edit a thread manifest without a session. Requires 'edit' and the right
+        to read the manifest. ``agent`` controls whether the same changes are
+        also applied to the source agent.
+        """
+        current: dict = {}
+
+        async def load():
+            thread = await self.get_thread(thread_id)
+            if thread.manifest is None:
+                raise ManifestNotAvailableError(thread_id)
+            current["thread"] = thread
+            return thread.manifest, thread.manifest_version
+
+        async def save(ops, version, functions):
+            return await self.patch_manifest(
+                thread_id,
+                ThreadManifestPatchRequest(ops=ops, base_version=version, agent=agent),
+            )
+
+        def unchanged():
+            thread = current["thread"]
+            return ThreadManifestPatchResponse(
+                manifest=thread.manifest, manifest_version=thread.manifest_version,
+            )
+
+        return ManifestEdit(load, save, unchanged)

@@ -30,7 +30,6 @@ from _fakes import (
     wait_until,
     ws_rejection,
 )
-from slet_sdk.aelite.exceptions import ManifestNotAvailableError
 from slet_sdk.aelite.tools import tool
 from slet_sdk.exceptions import SletClientError
 
@@ -73,13 +72,6 @@ async def test_connect_with_thread_info_and_no_manifest(client, server, ws, trac
     server.on("GET", f"{THREADS}{info.id}", reply(dump(thread_with_manifest(manifest(), id=info.id))))
     session = track(await client.aelite.connect(info))
     assert session.thread_id == str(info.id)
-
-
-async def test_connect_to_a_thread_whose_manifest_is_hidden_gives_a_clear_error(client, server, ws):
-    tid = uuid.uuid4()
-    server.on("GET", f"{THREADS}{tid}", reply(dump(thread_with_manifest(None, id=tid))))
-    with pytest.raises(ManifestNotAvailableError, match="read_manifest"):
-        await client.aelite.connect(tid)
 
 
 async def test_connect_generates_a_device_name_when_none_is_given(client, ws, track):

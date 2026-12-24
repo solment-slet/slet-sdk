@@ -8,7 +8,7 @@ from slet_sdk.aelite.manifest import AgentManifest
 from slet_sdk.aelite.types import StreamMode
 from slet_sdk.aelite.schemas.threads import ThreadInfo, ThreadPermissions, ThreadCreateResponse
 from slet_sdk.aelite.schemas.agents import AgentInfo, AgentInfoWithManifest
-from slet_sdk.aelite.exceptions import ManifestNotAvailableError
+from slet_sdk.exceptions import SletClientError
 
 
 # Sub Resources for AeliteResource
@@ -73,8 +73,8 @@ class AeliteResource(BaseResource):
         Raises:
             TypeError: Если ``thread_id`` передан в неподдерживаемом типе
                 (не ``str``, ``dict`` или ``ThreadInfo``).
-            ManifestNotAvailableError: Если ``manifest`` не передан, а сервер
-                вернул тред без манифеста (нет прав ``read_manifest``).
+            SletClientError: Если нет права ``connect``. Без права на чтение
+                манифеста подключение идёт по минимальному манифесту.
         """
 
         if manifest is None:
@@ -86,14 +86,13 @@ class AeliteResource(BaseResource):
                 raise ValueError("manifest= is required when session_id is a dict")
             else:
                 thread_id = UUID(session_id)
-            thread = await self.threads.get_thread(thread_id)
-            manifest = thread.manifest
+            try:
+                manifest = (await self.threads.get_thread(thread_id)).manifest
+            except SletClientError as e:
+                if e.status != 404:  # 404: no 'read_info', 'connect' may still be allowed
+                    raise
             if manifest is None:
-                raise ManifestNotAvailableError(
-                    f"Thread {thread.id} was returned without a manifest: "
-                    "the 'read_manifest' permission is required, "
-                    "or pass manifest= explicitly."
-                )
+                manifest = (await self.threads.get_connection_info(thread_id)).manifest
 
         if isinstance(session_id, ThreadCreateResponse):
             id_map = session_id.session_ids
@@ -217,6 +216,8 @@ class AeliteResource(BaseResource):
         recursion: bool = True,
         device: str | None = None,
         stream_mode: StreamMode | str = StreamMode.tokens,
+        root: AgentSession | None = None,
+        path: tuple[str, ...] = (),
     ) -> AgentSession:
         """
         Рекурсивно строит дерево AgentSession по манифесту.
@@ -235,6 +236,9 @@ class AeliteResource(BaseResource):
             manifest=manifest,
             resource=self,
         )
+        session._root = root or session
+        session._path = path
+        session._recursion = recursion
         await session.connect()
 
         if recursion:
@@ -246,6 +250,8 @@ class AeliteResource(BaseResource):
                         session_id_map,
                         device=device,
                         stream_mode=stream_mode,
+                        root=session._root,
+                        path=(*path, sub_manifest.id),
                     )
                     session.sub[sub_manifest.id] = sub_session
             except BaseException:

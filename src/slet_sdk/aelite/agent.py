@@ -25,6 +25,13 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from slet_sdk.aelite.tools import ToolBelt
 from slet_sdk.aelite.types import StreamMode
+from slet_sdk.aelite.exceptions import ManifestNotAvailableError
+from slet_sdk.aelite.manifest_edit import ManifestEdit
+from slet_sdk.aelite.schemas.manifest import (
+    AgentUpdateMode,
+    ThreadManifestPatchRequest,
+    ThreadManifestPatchResponse,
+)
 from slet_sdk.aelite.utils.device_info import get_device_string
 from slet_sdk.exceptions import SletClientError
 from slet_sdk.schemas import ErrorResponse, ErrorCode
@@ -165,6 +172,10 @@ class AgentSession:
 
         # Child sub-agents, accessible via session.SubAgentId
         self.sub: dict[str, AgentSession] = {}
+        # Position in the session tree (set by AeliteResource for sub-agents)
+        self._root: AgentSession = self
+        self._path: tuple[str, ...] = ()
+        self._recursion = True
 
         # URLs
         ws_base = self._resource.base_ws_url
@@ -316,6 +327,107 @@ class AgentSession:
 
         if errors:
             raise ExceptionGroup(f"Failed to disconnect session {self.thread_id}", errors)
+
+    # ------------------------------------------------------------------
+    # Manifest editing
+    # ------------------------------------------------------------------
+
+    def edit_manifest(
+        self, *, agent: AgentUpdateMode = "skip",
+    ) -> ManifestEdit[ThreadManifestPatchResponse]:
+        """
+        Change the manifest of this thread on the fly::
+
+            async with session.edit_manifest() as edit:
+                edit.manifest.system_prompt = "Be brief"
+                edit.manifest.tools.append(my_tool)
+
+        Only the difference is sent when the block exits (nothing if it raised).
+        It applies from the next message, without reconnecting. On a sub-agent
+        session ``edit.manifest`` is the sub-agent's manifest.
+
+        Requires the 'edit' permission and the right to read the manifest.
+
+        Parameters
+        ----------
+        agent:
+            ``"skip"`` - change only the thread. ``"if_allowed"`` - also apply
+            the same changes to the source agent when possible, see
+            ``edit.result.agent_status``. ``"required"`` - change both or neither.
+        """
+        root = self._root
+        if root is self and "_" in self.thread_id:
+            raise ValueError("Edit a sub-agent through the session tree of its root thread.")
+        thread_id = uuid.UUID(root.thread_id)
+        threads = self._resource.threads
+        path = [part for sub_id in self._path for part in ("sub_agents", sub_id)]
+        current: dict[str, Any] = {}
+
+        async def load():
+            thread = await threads.get_thread(thread_id)
+            node = thread.manifest
+            if node is None:
+                raise ManifestNotAvailableError(thread_id)
+            current["thread"] = thread
+            for sub_id in self._path:
+                node = next((s for s in node.sub_agents if s.id == sub_id), None)
+                if node is None:
+                    raise ValueError(f"Sub-agent '{sub_id}' is no longer in the manifest.")
+            return node, thread.manifest_version
+
+        async def save(ops, version, functions):
+            result = await threads.patch_manifest(
+                thread_id,
+                ThreadManifestPatchRequest(
+                    ops=[op.model_copy(update={"path": path + op.path}) for op in ops],
+                    base_version=version,
+                    agent=agent,
+                ),
+            )
+            await root._apply_manifest(result.manifest)
+            for sub_path, fn in functions:
+                target: AgentSession | None = self
+                for sub_id in sub_path:
+                    target = target.sub.get(sub_id) if target else None
+                if target:
+                    target.register_tools([fn])
+            return result
+
+        def unchanged():
+            thread = current["thread"]
+            return ThreadManifestPatchResponse(
+                manifest=thread.manifest, manifest_version=thread.manifest_version,
+            )
+
+        return ManifestEdit(load, save, unchanged)
+
+    async def _apply_manifest(self, manifest: AgentManifest) -> None:
+        """Brings this session and its sub-agent tree in line with a new manifest."""
+        self.manifest = manifest
+        self._warned_missing_tools.clear()
+        for tool in manifest.tools:
+            if tool.type == "client" and tool.name in self._registered_tools:
+                self._check_conformance(tool.name, self._registered_tools[tool.name], tool)
+
+        if not self._recursion:
+            return
+        wanted = {s.id: s for s in manifest.sub_agents}
+        for sub_id in list(self.sub):
+            if sub_id not in wanted:
+                await self.sub.pop(sub_id).disconnect_all()
+        for sub_id, sub_manifest in wanted.items():
+            if sub_id in self.sub:
+                await self.sub[sub_id]._apply_manifest(sub_manifest)
+            else:
+                thread_id = f"{self.thread_id}_{sub_id}"
+                self.sub[sub_id] = await self._resource._build_session_tree(
+                    sub_manifest,
+                    self._resource._collect_thread_ids(sub_manifest, thread_id),
+                    device=self.device,
+                    stream_mode=self.stream_mode,
+                    root=self._root,
+                    path=(*self._path, sub_id),
+                )
 
     # ------------------------------------------------------------------
     # Tool registration
