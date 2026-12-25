@@ -43,6 +43,16 @@ from slet_sdk.aelite.tools import ToolBelt
 # Permissions
 # ===========================================================================
 
+from slet_sdk.aelite.devices import (
+    DEVICE_META_TOOLS,
+    TARGETS_ARG,
+    AccessRule,
+    DevicePromptConfig,
+    DeviceSelector,
+    DeviceToolsConfig,
+    RoutingConfig,
+)
+
 
 class PermissionLevel(str, Enum):
     owner_only = "owner_only"
@@ -1694,18 +1704,20 @@ class ToolConfig(BaseModel):
             "Must be strictly less than ``processing_timeout``."
         ),
     )
-    broadcast: BroadcastConfig = Field(
-        default_factory=BroadcastConfig,
+    routing: RoutingConfig | None = Field(
+        default=None,
         description=(
-            "Broadcast configuration for client tools. Controls which WebSocket "
-            "connections receive ``client_tool_call`` and how responses are "
-            "collected before the result is returned to the LLM.\n\n"
-            "When ``mode='disabled'`` (default), the call is delivered only to "
-            "the connection that triggered the current agent run.\n\n"
-            "When any other mode is set, the call is published to all connections "
-            "on this ``session_id`` across all pods via Valkey pub/sub, and responses "
-            "are aggregated according to the configured strategy.\n\n"
-            "See ``BroadcastConfig`` and ``BroadcastMode`` for full details."
+            "Which devices a client tool call goes to and whether the model "
+            "may choose them. None: only the initiator device, unless the "
+            "legacy `broadcast` field says otherwise."
+        ),
+    )
+    broadcast: BroadcastConfig | None = Field(
+        default=None,
+        description=(
+            "How answers are collected when a call goes to several devices. "
+            "Without `routing`, a mode other than 'disabled' also means "
+            "'send to all devices' (legacy behavior)."
         ),
     )
     retry: ToolCallRetryPolicy | None = Field(
@@ -1719,6 +1731,12 @@ class ToolConfig(BaseModel):
             "particularly failure-prone tool."
         ),
     )
+
+    def effective_routing(self) -> RoutingConfig:
+        if self.routing is not None:
+            return self.routing
+        legacy_all = self.broadcast is not None and self.broadcast.mode != BroadcastMode.disabled
+        return RoutingConfig(default="all" if legacy_all else "origin", selectable=False)
 
 
 # ===========================================================================
@@ -2066,6 +2084,39 @@ class AgentManifest(BaseModel):
         default=None,
         description="Optional peripheral components (TTS; future: OCR, ASR).",
     )
+
+    device_tools: DeviceToolsConfig = Field(
+        default_factory=DeviceToolsConfig,
+        description="Client-only tools declared by devices. Disabled by default.",
+    )
+    device_prompt: DevicePromptConfig = Field(default_factory=DevicePromptConfig)
+    device_access: list[AccessRule] = Field(
+        default_factory=list,
+        description=(
+            "Who may control other users' devices. Root agent only; applies "
+            "to the whole thread."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_device_settings(self):
+        if any(sub.device_access for sub in self.sub_agents):
+            raise ValueError("device_access can only be set on the root agent.")
+        selectable = [
+            t for t in self.tools
+            if t.type == "client" and t.effective_routing().selectable
+        ]
+        for t in selectable:
+            if TARGETS_ARG in t.params:
+                raise ValueError(
+                    f"Tool '{t.name}': parameter '{TARGETS_ARG}' is reserved for "
+                    f"device selection. Rename it or set routing.selectable=False."
+                )
+        if selectable or self.device_tools.enabled:
+            taken = sorted({t.name for t in self.tools} & set(DEVICE_META_TOOLS))
+            if taken:
+                raise ValueError(f"Tool names {taken} are reserved for device tools.")
+        return self
 
     @field_validator("tools", mode="before")
     @classmethod

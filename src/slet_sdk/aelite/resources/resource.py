@@ -16,6 +16,7 @@ from .agents import AgentsResource
 from .threads import ThreadsResource
 from .tts import TTSResource
 from .ocr import OCRResource
+from ..devices import Device
 from ..utils.device_info import get_device_string
 
 
@@ -40,7 +41,7 @@ class AeliteResource(BaseResource):
         self,
         session_id: UUID | str | dict[str, str] | ThreadInfo,
         *,
-        device: str | None = None,
+        device: str | Device | None = None,
         stream_mode: StreamMode | str = StreamMode.tokens,
         recursion: bool = True,
         manifest: AgentManifest | None = None,
@@ -111,7 +112,7 @@ class AeliteResource(BaseResource):
             manifest,
             id_map,
             recursion=recursion,
-            device=get_device_string() if device is None else device,
+            device=get_device_string()[:64] if device is None else device,
             stream_mode=stream_mode,
         )
 
@@ -125,7 +126,7 @@ class AeliteResource(BaseResource):
         title: str | None = None,
         permissions: ThreadPermissions | None = None,
         # Session
-        device: str | None = None,
+        device: str | Device | None = None,
         stream_mode: StreamMode | str = StreamMode.tokens,
         recursion: bool = True,
     ) -> AgentSession:
@@ -152,7 +153,7 @@ class AeliteResource(BaseResource):
         title: str | None = None,
         permissions: ThreadPermissions | None = None,
         # Session
-        device: str | None = None,
+        device: str | Device | None = None,
         stream_mode: StreamMode | str = StreamMode.tokens,
         recursion: bool = True,
         manifest: AgentManifest | None = None,
@@ -188,7 +189,7 @@ class AeliteResource(BaseResource):
         thread: UUID | ThreadInfo,
         *,
         # Session
-        device: str | None = None,
+        device: str | Device | None = None,
         stream_mode: StreamMode | str = StreamMode.tokens,
         recursion: bool = True,
         manifest: AgentManifest | None = None,
@@ -214,7 +215,7 @@ class AeliteResource(BaseResource):
         session_id_map: dict[str, str],
         *,
         recursion: bool = True,
-        device: str | None = None,
+        device: str | Device | None = None,
         stream_mode: StreamMode | str = StreamMode.tokens,
         root: AgentSession | None = None,
         path: tuple[str, ...] = (),
@@ -232,10 +233,14 @@ class AeliteResource(BaseResource):
         session = AgentSession(
             thread_id=tid,
             device=device,
+            # One id for the whole tree: it is one physical device.
+            device_id=root.device_id if root else None,
             stream_mode=stream_mode,
             manifest=manifest,
             resource=self,
         )
+        if root:
+            session._device_tools = root._device_tools
         session._root = root or session
         session._path = path
         session._recursion = recursion

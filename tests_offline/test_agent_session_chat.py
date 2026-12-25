@@ -29,7 +29,9 @@ async def test_connect_builds_url_and_marks_session_connected(open_session, ws):
     s = await open_session(manifest(), stream_mode=StreamMode.message)
     call = ws.connect_calls[0]
     assert call.path == "/aelite/v1/agents/ws/thread-1"
-    assert call.query == {"stream_mode": ["message"], "device": ["test-device"]}
+    assert call.query == {
+        "stream_mode": ["message"], "device": ["test-device"], "device_id": [s.device_id],
+    }
     assert s._is_connected is True
 
 

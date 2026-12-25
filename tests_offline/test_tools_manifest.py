@@ -151,13 +151,14 @@ def test_manifest_flattens_functions_and_belts_into_client_tool_configs():
     assert by_name["web"].type == "server"
 
 
-def test_client_tool_defaults_to_broadcast_all():
+def test_client_tool_defaults_to_the_origin_device():
     @tool
     def f():
         """Doc."""
 
     cfg = manifest(tools=[f]).tools[0]
-    assert cfg.broadcast.mode == BroadcastMode.all
+    assert cfg.broadcast is None
+    assert cfg.effective_routing().default == "origin"
 
 
 def test_duplicate_tool_names_after_flattening_are_rejected():

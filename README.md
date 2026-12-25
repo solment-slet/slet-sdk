@@ -13,6 +13,65 @@ source .venv/bin/activate
 pytest -s -v tests/e2e
 ```
 
+## Устройства и маршрутизация клиентских тулов
+
+### Подключение
+
+```python
+from slet_sdk.aelite import Device
+
+session = await client.aelite.connect(
+    thread_id,
+    device=Device(id="living-tv", name="tv", kind="tv", location="гостиная", tags=["guest"]),
+)
+session.register_tools([set_volume])        # реализация тула из манифеста
+session.register_device_tools([open_app])   # тул только этого устройства (@tool)
+```
+
+`Device.id` должен быть постоянным: по нему сервер помнит устройство офлайн. Со строкой в `device`
+устройство после отключения забывается.
+
+### Манифест
+
+| Поле | Что делает |
+|---|---|
+| `ToolConfig.routing` | `default` (`origin` - только инициатор, `all`), `selectable` (аргумент `devices` у модели), `allow_all` |
+| `ToolConfig.broadcast` | как собирать ответы нескольких устройств |
+| `device_tools` | client-only тулы: `enabled`, `call_mode` (`single`/`batch`), `schemas`, лимиты |
+| `device_prompt` | содержимое `{devices}` и `{popular_device_tools}` |
+| `device_access` | кто может управлять чужими устройствами |
+
+Без `routing` и `broadcast` вызов идёт только инициатору. Манифест с `broadcast` без `routing`
+работает по-старому: всем устройствам (с учётом `device_access`).
+
+```python
+AgentManifest(
+    id="Home",
+    system_prompt="Ассистент.\nЗапрос с {origin_device}.\n{devices}",
+    tools=[ToolConfig(name="set_volume", type="client",
+                      params={"level": ToolParam(type="int")}, routing=RoutingConfig())],
+    device_tools=DeviceToolsConfig(enabled=True),
+    device_access=[
+        AccessRule(users=[42], devices=[DeviceSelector(tags=["guest"])], tools="*"),
+        AccessRule(users=[57], devices=[DeviceSelector(name="tv")], tools=["set_volume"]),
+    ],
+)
+```
+
+Плейсхолдеры: `{origin_device}`, `{devices_count}`, `{devices_online_count}`,
+`{device_tools_count}`, `{devices}`, `{popular_device_tools}`. Значения меняются, поэтому их лучше
+ставить в конец промпта (кэш провайдера).
+
+Тулы модели: `list_devices`, `describe_device_tool` (при `schemas="on_demand"`),
+`call_device_tool` или `call_device_tools`.
+
+### Ограничения
+
+- Свои устройства доступны всегда, чужие только по правилу (и владельцу тоже).
+- Правила читаются в начале хода: изменение действует со следующего запроса.
+- История треда общая: `device_access` не скрывает прошлые ответы агента.
+- `tags`, `kind`, `location` устройство объявляет само.
+
 ## Idea
 
 ```python

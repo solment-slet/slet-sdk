@@ -87,7 +87,9 @@ async def test_real_round_trip_with_auth_headers_and_query(track):
 
         hs = srv.handshakes[0]
         assert hs["path"] == "/aelite/v1/agents/ws/thread-42"
-        assert hs["query"] == {"stream_mode": ["tokens"], "device": ["loop-dev"]}
+        assert hs["query"] == {
+            "stream_mode": ["tokens"], "device": ["loop-dev"], "device_id": [s.device_id],
+        }
         assert hs["authorization"] == f"Bearer {client.access_token}"
 
 

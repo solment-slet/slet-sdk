@@ -443,7 +443,7 @@ class TestBroadcastConfig:
             return "x"
 
         manifest = AgentManifest(id="A", tools=[fn])
-        assert manifest.tools[0].broadcast.mode == BroadcastMode.all
+        assert manifest.tools[0].broadcast is None
 
     def test_broadcast_set_via_tool_decorator_extra_kwarg(self):
         @tool(

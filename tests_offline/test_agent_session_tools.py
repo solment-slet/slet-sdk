@@ -219,7 +219,7 @@ async def test_unknown_tool_returns_an_error_result(open_session, ws, logger):
     await wait_until(lambda: results(ws))
     assert results(ws)[0] == {
         "tool_call_id": "c9",
-        "result": "Error: Tool 'ghost' not registered on client.",
+        "result": "Error: Tool 'ghost' not registered on client.", "status": "not_implemented",
     }
     assert logger.has("warning", "not registered on client")
 

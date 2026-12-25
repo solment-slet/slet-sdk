@@ -23,6 +23,7 @@ from urllib.parse import urlencode
 from pydantic import BaseModel
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
+from slet_sdk.aelite.devices import Device
 from slet_sdk.aelite.tools import ToolBelt
 from slet_sdk.aelite.types import StreamMode
 from slet_sdk.aelite.exceptions import ManifestNotAvailableError
@@ -161,7 +162,8 @@ class AgentSession:
         *,
         # Main
         thread_id: str,
-        device: str = get_device_string(),
+        device: str | Device = get_device_string(),
+        device_id: str | None = None,
         stream_mode: StreamMode | str = StreamMode.tokens,
         manifest: AgentManifest | None = None,
         resource: AeliteResource | None = None,
@@ -180,7 +182,13 @@ class AgentSession:
         # URLs
         ws_base = self._resource.base_ws_url
         base_url = self._resource.base_url
-        self.device = device
+        # A Device is remembered by the server while offline; a plain string
+        # gets an id that lives as long as this session object.
+        self.device_info: Device | None = device if isinstance(device, Device) else None
+        self.device = self.device_info.name if self.device_info else device
+        self.device_id: str = (
+            self.device_info.id if self.device_info else device_id or uuid.uuid4().hex
+        )
         self.stream_mode = StreamMode(stream_mode)
         self.http_url = base_url
         self.ws_url = ws_base
@@ -210,6 +218,11 @@ class AgentSession:
 
         # --- Client tool registry ---
         self._registered_tools: dict[str, Callable[..., Any]] = {}
+
+        # Tools only this device has; shared by the whole session tree.
+        self._device_tools: dict[str, Callable[..., Any]] = {}
+        self._hello_dirty = False
+        self._hello_lock = asyncio.Lock()
 
         # --- MCP stdio server registry ---
         # server_id -> locally running process + pending JSON-RPC futures.
@@ -474,6 +487,74 @@ class AgentSession:
                     self._register_single_tool(fn, declared)
             else:
                 self._register_single_tool(item, declared)
+        self._announce_device()
+
+    def register_device_tools(self, tools: list[Callable[..., Any] | ToolBelt]) -> None:
+        """
+        Registers tools that only this device has. They are not part of the
+        manifest: the agent discovers them at runtime if it has
+        ``device_tools.enabled``. One call on the root session is enough.
+        """
+        declared = (
+            {t.name for t in self.manifest.tools} if self.manifest is not None else set()
+        )
+        for item in tools:
+            for fn in item if isinstance(item, ToolBelt) else [item]:
+                if not getattr(fn, "_is_client_tool", False):
+                    raise TypeError("Device tools must be decorated with @tool.")
+                name = fn._tool_name
+                if name in declared:
+                    raise ValueError(
+                        f"Device tool '{name}' has the same name as a manifest tool."
+                    )
+                self._device_tools[name] = fn
+        # Every socket of the tree repeats the list, so update all of them.
+        nodes = [self._root]
+        while nodes:
+            node = nodes.pop()
+            node._announce_device()
+            nodes.extend(node.sub.values())
+
+    def _hello_message(self) -> str:
+        info = self.device_info
+        return json.dumps({
+            "type": "device_hello",
+            "payload": {
+                "name": self.device,
+                "kind": info.kind if info else None,
+                "location": info.location if info else None,
+                "tags": info.tags if info else [],
+                "persistent": info is not None,
+                "implements": sorted(self._registered_tools),
+                "tools": [
+                    {
+                        "name": name,
+                        "description": fn._tool_description,
+                        "params": fn._tool_params,
+                        "timeout": fn._tool_extra.get("timeout"),
+                    }
+                    for name, fn in self._device_tools.items()
+                ],
+            },
+        })
+
+    @property
+    def _announces(self) -> bool:
+        # Plain sessions send nothing, so they also work with an older server.
+        return self.device_info is not None or bool(self._device_tools)
+
+    def _announce_device(self) -> None:
+        if not self._announces:
+            return
+        self._hello_dirty = True
+        if self._is_connected:
+            self._spawn_callback_task(self._flush_hello())
+
+    async def _flush_hello(self) -> None:
+        async with self._hello_lock:
+            if self._hello_dirty and self._is_connected:
+                self._hello_dirty = False
+                await self.websocket.send(self._hello_message())
 
     def _register_single_tool(
         self,
@@ -678,6 +759,8 @@ class AgentSession:
         if not self._is_connected:
             raise SletClientError(NetworkError(message="WebSocket is not connected."))
 
+        # The server must know the device before it handles the request.
+        await self._flush_hello()
         await self.websocket.send(message)
 
     # ------------------------------------------------------------------
@@ -1078,7 +1161,7 @@ class AgentSession:
 
     @property
     def _ws_connect_url(self) -> str:
-        params = {"stream_mode": self.stream_mode.value}
+        params = {"stream_mode": self.stream_mode.value, "device_id": self.device_id}
         if self.device:
             params["device"] = self.device
         return f"{self.ws_url}/agents/ws/{self.thread_id}?{urlencode(params)}"
@@ -1149,6 +1232,10 @@ class AgentSession:
                     message=str(e),
                 )
             ) from e
+
+        if self._announces:
+            self._hello_dirty = False
+            await self.websocket.send(self._hello_message())
 
         if self._models:
             # именно websocket.send: self.send() во время реконнекта
@@ -1638,10 +1725,13 @@ class AgentSession:
 
         self.logger.debug(f"Handling tool call: {tool_name}")
 
-        fn = self._registered_tools.get(tool_name)
+        registry = self._device_tools if payload.get("device_tool") else self._registered_tools
+        fn = registry.get(tool_name)
         result: str
+        status = "ok"
 
         if not fn:
+            status = "not_implemented"
             result = f"Error: Tool '{tool_name}' not registered on client."
             self.logger.warning(result)
         else:
@@ -1654,17 +1744,20 @@ class AgentSession:
                     raw_result = await loop.run_in_executor(None, lambda: fn(**args))
                 result = self._serialize_tool_result(raw_result)
             except Exception as e:
+                status = "error"
                 result = f"Error executing tool '{tool_name}': {e}"
                 self.logger.error(result)
                 self._invoke_callback(self.on_error, e)
 
         response = {
             "type": "client_tool_result",
-            "payload": {
-                "tool_call_id": call_id,
-                "result": result,
-            },
+            "payload": {"tool_call_id": call_id, "result": result},
         }
+        if status != "ok":
+            response["payload"]["status"] = status
+        if payload.get("pod_id"):
+            # Routes the answer to the pod that is waiting for it.
+            response["payload"]["pod_id"] = payload["pod_id"]
 
         if self._is_connected:
             await self.websocket.send(json.dumps(response))

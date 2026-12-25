@@ -148,7 +148,7 @@ def tool(
     """
     Attach client-tool metadata to a function without registering it
     anywhere. Usable as ``@tool``, ``@tool()``, or
-    ``@tool(name=..., description=..., timeout=..., broaadcast=...)``.
+    ``@tool(name=..., description=..., timeout=..., broadcast=...)``.
     """
 
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
