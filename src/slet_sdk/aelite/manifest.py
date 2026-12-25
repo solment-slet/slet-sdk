@@ -2094,7 +2094,7 @@ class AgentManifest(BaseModel):
         default_factory=list,
         description=(
             "Who may control other users' devices. Root agent only; applies "
-            "to the whole thread."
+            "to the whole thread. Only the thread owner can change it."
         ),
     )
 

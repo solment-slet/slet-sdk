@@ -1,4 +1,4 @@
-"""Shared fixtures for the offline test-suite (see README.md)."""
+"""Shared fixtures for the offline test-suite."""
 from __future__ import annotations
 
 import pytest
