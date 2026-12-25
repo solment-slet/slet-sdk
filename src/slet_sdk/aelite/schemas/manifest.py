@@ -48,6 +48,8 @@ class ConnectionManifest(BaseModel):
     tools: list[ConnectionTool] = Field(default_factory=list)
     mcp_servers: list[ConnectionMCPServer] = Field(default_factory=list)
     sub_agents: list["ConnectionManifest"] = Field(default_factory=list)
+    #: Lets a session serve calls of tools registered on a donor agent.
+    inherit_tools_from: list[str] = Field(default_factory=list)
     allow_client_override: bool = False
     requires_client_models: bool = False
 
@@ -74,6 +76,7 @@ class ConnectionManifest(BaseModel):
                 if s.transport.type == "stdio"
             ],
             sub_agents=[cls.from_manifest(s) for s in manifest.sub_agents],
+            inherit_tools_from=list(manifest.inherit_tools_from),
             allow_client_override=override,
             requires_client_models=override and not manifest.models,
         )

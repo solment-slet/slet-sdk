@@ -52,8 +52,8 @@ AgentManifest(
                       params={"level": ToolParam(type="int")}, routing=RoutingConfig())],
     device_tools=DeviceToolsConfig(enabled=True),
     device_access=[
-        AccessRule(users=[42], devices=[DeviceSelector(tags=["guest"])], tools="*"),
-        AccessRule(users=[57], devices=[DeviceSelector(name="tv")], tools=["set_volume"]),
+        AccessRule(grant_to=[42], devices=[DeviceSelector(tags=["guest"])], tools="*"),
+        AccessRule(grant_to=[57], devices=[DeviceSelector(name="tv")], tools=["set_volume"]),
     ],
 )
 ```
@@ -68,6 +68,8 @@ AgentManifest(
 ### Ограничения
 
 - Свои устройства доступны всегда, чужие только по правилу (и владельцу тоже).
+- `AccessRule`: `grant_to` - кому дать доступ, `devices_of` - к чьим устройствам (по умолчанию
+  `"owner"`). Оба поля: список id, `"owner"` или `"*"`.
 - `device_access` и права треда может менять только владелец (аккаунт), даже если у других есть `edit`;
   иначе сервер отвечает 403. Остальной манифест пользователь с `edit` менять может, поэтому это
   право по-прежнему выдавайте только тем, кому доверяете: через промпт и модель он влияет на то,

@@ -54,18 +54,24 @@ class DeviceSelector(BaseModel):
 
 
 class AccessRule(BaseModel):
-    """Lets ``users`` control devices that belong to somebody else.
+    """Lets ``grant_to`` control devices of ``devices_of``.
 
     A user can always use their own devices. Without a matching rule nobody
     (the thread owner included) can see or control another user's device.
     Rules are additive.
+
+    Both fields take user ids, ``"owner"`` (the thread owner) or ``"*"``
+    (every user of the thread).
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    users: list[int] | Literal["*"] = Field(description="Who gets the access (user ids).")
-    devices: list[DeviceSelector] | Literal["*"]
-    tools: list[str] | Literal["*"]
+    grant_to: list[int] | Literal["owner", "*"] = Field(description="Who gets the access.")
+    devices_of: list[int] | Literal["owner", "*"] = Field(
+        default="owner", description="Whose devices the rule opens."
+    )
+    devices: list[DeviceSelector] | Literal["*"] = Field(description="Which of them.")
+    tools: list[str] | Literal["*"] = Field(description="What can be done with them.")
 
 
 class RoutingConfig(BaseModel):

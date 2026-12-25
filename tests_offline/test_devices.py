@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from _fakes import manifest, wait_until
 from slet_sdk.aelite.devices import Device
+from slet_sdk.aelite.manifest import AgentManifest
 from slet_sdk.aelite.tools import tool
 
 
@@ -42,3 +43,12 @@ async def test_device_tool_call_is_dispatched_and_pod_id_echoed(open_session, ws
     assert of_type(ws, "client_tool_result")[0]["payload"] == {
         "tool_call_id": "1", "result": "opened x", "pod_id": "p",
     }
+
+
+async def test_inherited_tool_registered_on_the_parent_runs_on_the_sub_session(open_session, ws):
+    root = await open_session(manifest())
+    root.register_tools([open_app])
+    sub = await open_session(AgentManifest(id="Sub", inherit_tools_from=[root.manifest.id]))
+    sub._root = root
+    root.sub["Sub"] = sub
+    assert set(sub._inherited_tools()) == {"open_app"}

@@ -525,7 +525,7 @@ class AgentSession:
                 "location": info.location if info else None,
                 "tags": info.tags if info else [],
                 "persistent": info is not None,
-                "implements": sorted(self._registered_tools),
+                "implements": sorted({*self._registered_tools, *self._inherited_tools()}),
                 "tools": [
                     {
                         "name": name,
@@ -555,6 +555,42 @@ class AgentSession:
             if self._hello_dirty and self._is_connected:
                 self._hello_dirty = False
                 await self.websocket.send(self._hello_message())
+
+    def _donor_sessions(self) -> list[AgentSession]:
+        """Sessions of the agents this one inherits tools from, by priority."""
+        if self.manifest is None or not self.manifest.inherit_tools_from:
+            return []
+        sessions: dict[str, AgentSession] = {}
+        queue = [self._root]
+        while queue:
+            node = queue.pop(0)
+            if node.manifest is not None:
+                sessions.setdefault(node.manifest.id, node)
+            queue.extend(node.sub.values())
+
+        found: list[AgentSession] = []
+        seen = {self.manifest.id}
+        donors = list(self.manifest.inherit_tools_from)
+        while donors:
+            donor_id = donors.pop(0)
+            node = sessions.get(donor_id)
+            if donor_id in seen or node is None:
+                continue
+            seen.add(donor_id)
+            found.append(node)
+            donors[:0] = node.manifest.inherit_tools_from
+        return found
+
+    def _inherited_tools(self) -> dict[str, Callable[..., Any]]:
+        """
+        Handlers registered on the donor agents. The server may call them on
+        this session.
+        """
+        found: dict[str, Callable[..., Any]] = {}
+        for node in self._donor_sessions():
+            for name, fn in node._registered_tools.items():
+                found.setdefault(name, fn)
+        return found
 
     def _register_single_tool(
         self,
@@ -1725,8 +1761,10 @@ class AgentSession:
 
         self.logger.debug(f"Handling tool call: {tool_name}")
 
-        registry = self._device_tools if payload.get("device_tool") else self._registered_tools
-        fn = registry.get(tool_name)
+        if payload.get("device_tool"):
+            fn = self._device_tools.get(tool_name)
+        else:
+            fn = self._registered_tools.get(tool_name) or self._inherited_tools().get(tool_name)
         result: str
         status = "ok"
 
@@ -1828,6 +1866,16 @@ class AgentSession:
         pod_id = payload.get("pod_id")
 
         entry = self._mcp_stdio_servers.get(server_id)
+        if entry is None:
+            # A server inherited from another agent of the tree.
+            entry = next(
+                (
+                    node._mcp_stdio_servers[server_id]
+                    for node in self._donor_sessions()
+                    if server_id in node._mcp_stdio_servers
+                ),
+                None,
+            )
         result: dict
 
         if entry is None:
