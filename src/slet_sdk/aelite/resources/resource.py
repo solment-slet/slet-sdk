@@ -15,6 +15,7 @@ from slet_sdk.exceptions import SletClientError
 from .agents import AgentsResource
 from .threads import ThreadsResource
 from .tts import TTSResource
+from .devices import DevicesResource
 from .ocr import OCRResource
 from ..devices import Device
 from ..utils.device_info import get_device_string
@@ -31,6 +32,7 @@ class AeliteResource(BaseResource):
         self.agents = AgentsResource(*args, **kwargs)
         self.threads = ThreadsResource(*args, **kwargs)
         self.tts = TTSResource(*args, **kwargs)
+        self.devices = DevicesResource(*args, **kwargs)
 
         # OCR-ресурс, владеет собственным сервисом и префиксом.
         ocr_args = list(args)

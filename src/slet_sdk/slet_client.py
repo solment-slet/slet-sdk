@@ -15,6 +15,8 @@ from enum import Enum
 from pydantic import BaseModel, ValidationError
 import websockets
 
+from slet_sdk.account import AccountResource
+from slet_sdk.device_store import DeviceStore, MemoryDeviceStore
 from slet_sdk.schemas import ErrorCode, ErrorResponse
 from slet_sdk.exceptions import SletClientError
 from slet_sdk.schemas.errors import NetworkError
@@ -53,6 +55,8 @@ class SletClient:
         websockets_module: WebsocketsModule = websockets,
         # API
         api_versions: ApiPrefixes = ApiPrefixes(),
+        # Device trust secret, see client.aelite.devices
+        device_store: DeviceStore | None = None,
         # Logging
         logger: LoggerLike = logging.getLogger(__name__),
     ):
@@ -77,9 +81,11 @@ class SletClient:
         self.api_versions = api_versions
         self.access_token: str | None = None
         self.refresh_token: str | None = None
+        self.device_store: DeviceStore = device_store or MemoryDeviceStore()
 
         # ── Namespace-ресурсы (продукты) ──────────────────────
         self.aelite = AeliteResource(self, self.api_versions.aelite)
+        self.account = AccountResource(self, self.api_versions.identify)
 
     # ------------------ Context Manager ------------------
 

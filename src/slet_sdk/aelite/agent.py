@@ -119,6 +119,15 @@ _QueueItem = StreamItem | _End | _Error
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class ToolConfirmRequest:
+    """An action waiting for the user's decision. ``question`` suits TTS."""
+
+    tool: str
+    args: dict
+    question: str
+
+
 class AgentSession:
     """
     A session for communicating with an agent over WebSocket.
@@ -215,6 +224,9 @@ class AgentSession:
         # Strong refs to running async-callback tasks (the loop only keeps weak ones)
         self._callback_tasks: set[asyncio.Task] = set()
         self._add_callbacks_attributes()
+
+        # id of a confirmation request -> task running on_tool_confirm
+        self._confirm_tasks: dict[str, asyncio.Task] = {}
 
         # --- Client tool registry ---
         self._registered_tools: dict[str, Callable[..., Any]] = {}
@@ -878,6 +890,8 @@ class AgentSession:
                 payload["attachments"] = attachments
             if schema_dict is not None:
                 payload["response_schema"] = schema_dict
+            if self.on_tool_confirm is not None:
+                payload["confirm"] = True
             await self.send(json.dumps(payload))
 
             while True:
@@ -1134,6 +1148,8 @@ class AgentSession:
         }
         if response_schema is not None:
             event["response_schema"] = self._normalize_schema(response_schema)
+        if self.on_tool_confirm is not None:
+            event["confirm"] = True
         await self.send(json.dumps(event))
         return msg_id
 
@@ -1271,6 +1287,14 @@ class AgentSession:
                 )
             ) from e
 
+        # Trust first: the server must know it before any request.
+        store = getattr(getattr(self._resource, "_client", None), "device_store", None)
+        secret = store.load() if store else None
+        if secret:
+            await self.websocket.send(
+                json.dumps({"type": "device_auth", "payload": {"secret": secret}})
+            )
+
         if self._announces:
             self._hello_dirty = False
             await self.websocket.send(self._hello_message())
@@ -1327,6 +1351,12 @@ class AgentSession:
         # Global handler for error messages from the server.
         # Signature: (error, msg_id). msg_id may be None if the error
         # is not tied to a specific message.
+        #: Asked before an action that needs a confirmation: return True to run
+        #: it. Without it the agent asks in the chat instead. It is cancelled
+        #: (asyncio.CancelledError) when the server stops waiting.
+        self.on_tool_confirm: (
+            Callable[[ToolConfirmRequest], bool | Awaitable[bool]] | None
+        ) = None
         self.on_server_error: (
             Callable[[ErrorResponse, str | None], None | Awaitable[None]]
         ) | None = None
@@ -1369,6 +1399,10 @@ class AgentSession:
         normal end-of-stream, so a dropped connection is never mistaken for
         a complete (or truncated but "successful") response.
         """
+        for task in list(self._confirm_tasks.values()):
+            task.cancel()
+        self._confirm_tasks.clear()
+
         def marker() -> _QueueItem:
             return _Error(error) if error is not None else _End()
 
@@ -1493,6 +1527,16 @@ class AgentSession:
 
         elif event_type == "client_tool_call":
             asyncio.create_task(self._handle_client_tool_call(data.get("payload", {})))
+
+        elif event_type == "tool_confirm_request":
+            payload = data.get("payload", {})
+            task = asyncio.create_task(self._handle_confirm(payload))
+            self._confirm_tasks[payload.get("id")] = task
+
+        elif event_type == "tool_confirm_cancel":
+            task = self._confirm_tasks.get(data.get("payload", {}).get("id"))
+            if task is not None:
+                task.cancel()
 
         elif event_type == "mcp_call":
             asyncio.create_task(self._handle_mcp_call(data.get("payload", {})))
@@ -1801,6 +1845,28 @@ class AgentSession:
 
         if self._is_connected:
             await self.websocket.send(json.dumps(response))
+
+    async def _handle_confirm(self, payload: dict) -> None:
+        call_id = payload.get("id")
+        approved = False
+        try:
+            if self.on_tool_confirm is not None:
+                request = ToolConfirmRequest(
+                    payload.get("tool", ""), payload.get("args") or {}, payload.get("question", "")
+                )
+                result = self.on_tool_confirm(request)
+                if inspect.isawaitable(result):
+                    result = await result
+                approved = result is True
+        except asyncio.CancelledError:
+            self._confirm_tasks.pop(call_id, None)
+            raise
+        except Exception as e:
+            self._report_callback_error(self.on_tool_confirm, e)
+        self._confirm_tasks.pop(call_id, None)
+        await self.send(json.dumps({
+            "type": "tool_confirm_response", "payload": {"id": call_id, "approved": approved},
+        }))
 
     async def _mcp_stdout_reader(self, server_id: str) -> None:
         """

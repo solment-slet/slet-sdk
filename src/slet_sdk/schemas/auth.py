@@ -49,6 +49,50 @@ class UserRegister(BaseModel):
         return v
 
 
+def _check_name(value: str) -> str:
+    value = " ".join(value.split())
+    if not 1 <= len(value) <= 100 or any(c in value for c in "<>"):
+        raise ValueError("Name must be 1-100 characters without '<' or '>'")
+    return value
+
+
+class AccountUpdate(BaseModel):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, v: str) -> str:
+        return _check_name(v)
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("new_password")
+    def password_strength(cls, v: str) -> str:
+        return UserRegister.password_strength(v)
+
+
+class EmailChange(BaseModel):
+    new_email: EmailStr
+    password: str
+
+    @field_validator("new_email")
+    @classmethod
+    def normalize_email(cls, v: str):
+        return v.lower().strip()
+
+
+class StepUpRequest(BaseModel):
+    password: str
+
+
+class StepUpResponse(BaseModel):
+    step_up_token: str
+    expires_in: int
+
+
 class UserInfo(BaseModel):
     """
     Информация о пользователе

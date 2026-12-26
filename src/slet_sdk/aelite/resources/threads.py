@@ -26,6 +26,15 @@ from slet_sdk.aelite.schemas.manifest import (
 
 class ThreadsResource(BaseResource):
 
+    async def _request(self, method: str, url: str, schema=None, *, body=None, **kwargs):
+        # A thread whose access rules tell devices apart is managed only from
+        # a trusted one, see AgentManifest.access.
+        store = getattr(self._client, "device_store", None)
+        secret = store.load() if store else None
+        if secret:
+            kwargs["headers"] = {**kwargs.get("headers", {}), "X-Device-Secret": secret}
+        return await super()._request(method, url, schema, body=body, **kwargs)
+
     @overload
     async def create_thread(
         self,

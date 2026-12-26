@@ -633,6 +633,19 @@ class ModelConfig(BaseModel):
             "original chain order."
         ),
     )
+    use_for_confirm: bool = Field(
+        default=False,
+        description=(
+            "Writes confirmation questions. If no entry has it, the main chain is used."
+        ),
+    )
+    use_for_judge: bool = Field(
+        default=False,
+        description=(
+            "Checks confirmation questions and reads the user's yes/no. If no "
+            "entry has it, the main chain is used."
+        ),
+    )
     use_for_rerank: bool = Field(
         default=False,
         description=(
@@ -1878,6 +1891,65 @@ def _normalize_tool_entry(t: Any) -> list[ToolConfig]:
 # ===========================================================================
 
 
+class Rule(BaseModel):
+    """
+    One line of ``AgentManifest.access``. Create with ``Rule.allow``,
+    ``Rule.deny`` or ``Rule.ask``.
+
+    Who
+        ``"owner"``, ``"anyone"``, a user id, or ``"#tag"``: the owner's
+        *trusted* device that was given this tag. ``"#trusted"`` and
+        ``"#untrusted"`` mean the owner's devices with and without trust.
+    What
+        Tool names (``*`` wildcards) or ``"trigger:<name>"``.
+
+    Order does not matter. ``deny`` beats everything. The owner may use
+    everything by default; other users need ``allow`` for server tools, MCP
+    tools and triggers. ``ask`` requires a confirmation and grants nothing.
+    """
+
+    effect: Literal["allow", "deny", "ask"]
+    who: list[int | str] = Field(min_length=1)
+    what: list[str] = Field(min_length=1)
+    unless: list[int | str] = Field(default_factory=list)
+
+    @field_validator("who", "unless")
+    @classmethod
+    def _check_who(cls, value: list[int | str]) -> list[int | str]:
+        for who in value:
+            if isinstance(who, str) and who not in ("owner", "anyone") and not (
+                who.startswith("#") and len(who) > 1
+            ):
+                raise ValueError(f"Unknown subject {who!r}: use 'owner', 'anyone', '#tag' or a user id.")
+        return value
+
+    @model_validator(mode="after")
+    def _check_effect(self):
+        if self.effect == "ask" and any(p.startswith("trigger:") for p in self.what):
+            raise ValueError("Triggers cannot require a confirmation.")
+        if self.effect != "ask" and self.unless:
+            raise ValueError("'unless' is only supported by Rule.ask.")
+        return self
+
+    @classmethod
+    def allow(cls, who: int | str | list, *what: str) -> "Rule":
+        return cls(effect="allow", who=who if isinstance(who, list) else [who], what=list(what))
+
+    @classmethod
+    def deny(cls, who: int | str | list, *what: str) -> "Rule":
+        return cls(effect="deny", who=who if isinstance(who, list) else [who], what=list(what))
+
+    @classmethod
+    def ask(cls, *what: str, who: int | str | list = "anyone", unless: int | str | list | None = None) -> "Rule":
+        unless = [] if unless is None else unless
+        return cls(
+            effect="ask",
+            who=who if isinstance(who, list) else [who],
+            what=list(what),
+            unless=unless if isinstance(unless, list) else [unless],
+        )
+
+
 class AgentManifest(BaseModel):
     """
     Complete declarative description of an agent and its capabilities.
@@ -1919,6 +1991,15 @@ class AgentManifest(BaseModel):
             "set to ``'async'`` or ``'blocking'`` (not just "
             "``memory.checkpointing``). Unknown placeholders produce an inline "
             "error note instead of crashing."
+        ),
+    )
+    access: list[Rule] = Field(
+        default_factory=list,
+        max_length=200,
+        description=(
+            "Who may use which tools and triggers, and what needs a "
+            "confirmation. See ``Rule``. Read from the root manifest; only the "
+            "owner can change it."
         ),
     )
     trusted_users: list[int] = Field(

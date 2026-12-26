@@ -94,6 +94,13 @@ class DeviceToolsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    trust_management: bool = Field(
+        default=False,
+        description=(
+            "Let the agent list, approve and revoke the user's trusted devices "
+            "by chat. Offered only on a trusted device. Independent of 'enabled'."
+        ),
+    )
     enabled: bool = False
     call_mode: Literal["single", "batch"] = Field(
         default="single",
