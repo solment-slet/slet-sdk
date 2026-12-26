@@ -1168,7 +1168,9 @@ class AgentSession:
         connection - the two are never merged.
 
         Only accepted by agents deployed with
-        ``AgentManifest.model_rotation.allow_client_override=True``. If the
+        ``AgentManifest.model_rotation.allow_client_override=True``, and only
+        from the thread owner and ``AgentManifest.trusted_users``; others get
+        an ``ACCESS_DENIED`` error event. If the
         agent's manifest also leaves ``models`` empty, calling this is
         mandatory before the first ``chat()``/``stream()``/``trigger()`` call,
         since the server has no default chain to fall back to.

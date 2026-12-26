@@ -755,7 +755,8 @@ class ModelRotationPolicy(BaseModel):
     allow_client_override: bool = Field(
         default=True,
         description=(
-            "When True, a connecting client may send a 'set_models' event "
+            "When True, the thread owner and AgentManifest.trusted_users "
+            "(never other users) may send a 'set_models' event "
             "over the WebSocket (before or between 'message'/'trigger' "
             "events) carrying its own list[ModelConfig], which entirely "
             "replaces AgentManifest.models for that connection's requests. "
@@ -1918,6 +1919,16 @@ class AgentManifest(BaseModel):
             "set to ``'async'`` or ``'blocking'`` (not just "
             "``memory.checkpointing``). Unknown placeholders produce an inline "
             "error note instead of crashing."
+        ),
+    )
+    trusted_users: list[int] = Field(
+        default_factory=list,
+        description=(
+            "User ids trusted like the thread owner. Only they and the owner "
+            "may override the models chain ('set_models'), send "
+            "'response_schema' and use MCP placeholders in their messages. "
+            "Read from the root manifest; only the owner can change it. "
+            "Connecting still requires the thread's 'connect' permission."
         ),
     )
     concurrency: ConcurrencyConfig = Field(
