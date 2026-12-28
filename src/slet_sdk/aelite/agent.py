@@ -87,6 +87,11 @@ class _End:
 
 
 @dataclass
+class _Cancelled:
+    """Signal that the request was cancelled with ``cancel()``."""
+
+
+@dataclass
 class _Error:
     """Signal of an error in the queue."""
 
@@ -111,7 +116,7 @@ class _MCPStdioProcess:
 
 
 # Type of a queue item: either a stream chunk or a service marker.
-_QueueItem = StreamItem | _End | _Error
+_QueueItem = StreamItem | _End | _Cancelled | _Error
 
 
 # ---------------------------------------------------------------------------
@@ -259,6 +264,10 @@ class AgentSession:
 
         # Names of declared-but-unregistered client tools we've already warned about
         self._warned_missing_tools: set[str] = set()
+
+        # msg ids cancelled here: whatever still arrives for them is dropped.
+        # A dict keeps the order, so the oldest ids can be forgotten.
+        self._cancelled: dict[str, None] = {}
 
         # --- Reconnect settings ---
         self.max_reconnect_attempts: int = (
@@ -900,7 +909,7 @@ class AgentSession:
                 match item:
                     case TextDelta() | ThinkingDelta() | StructuredResponse():
                         yield item
-                    case _End():
+                    case _End() | _Cancelled():
                         break
                     case _Error(error):
                         raise SletClientError(error)
@@ -1153,6 +1162,58 @@ class AgentSession:
             event["confirm"] = True
         await self.send(json.dumps(event))
         return msg_id
+
+    async def cancel(self, msg_id: str | None = None) -> list[str]:
+        """
+        Stops the generation of an answer.
+
+        The matching ``stream()``/``chat()`` call ends at once (``chat()``
+        returns the text received so far), unsolicited streams end and nothing
+        more is delivered for this message. The server stops the model and the
+        waiting for tools, and keeps the interrupted turn in the history.
+
+        Client tools that are already running are not interrupted. A call with
+        ``response_schema`` that is cancelled raises ``SletClientError``.
+
+        Parameters
+        ----------
+        msg_id:
+            The message to cancel, e.g. the one returned by ``trigger()`` or
+            passed to ``on_incoming_stream``. None cancels everything this
+            session is receiving now.
+
+        Returns
+        -------
+        list[str]
+            The cancelled message ids.
+        """
+        if msg_id is not None:
+            targets = [msg_id]
+        else:
+            targets = list({
+                **self._response_queues,
+                **self._unsolicited_streams,
+                **self._unsolicited_buffers,
+            })
+
+        for target in targets:
+            self._cancelled[target] = None
+            self._unsolicited_buffers.pop(target, None)
+            for queue, marker in (
+                (self._response_queues.get(target), _Cancelled()),
+                (self._unsolicited_streams.pop(target, None), _End()),
+            ):
+                if queue is not None:
+                    while not queue.empty():
+                        queue.get_nowait()
+                    queue.put_nowait(marker)
+        while len(self._cancelled) > 256:
+            del self._cancelled[next(iter(self._cancelled))]
+
+        for target in targets:
+            if self._is_connected:
+                await self.send(json.dumps({"type": "cancel", "msg": target}))
+        return targets
 
     async def set_stream_mode(self, stream_mode: StreamMode) -> None:
         """
@@ -1506,6 +1567,12 @@ class AgentSession:
         """
         event_type: str = data.get("type", "")
         msg_id: str | None = data.get("msg")
+
+        if msg_id in self._cancelled:
+            # An old server answers "cancel" with an error and keeps generating.
+            if event_type == "error":
+                self.logger.warning(f"Server error for cancelled {msg_id}: {data.get('payload')}")
+            return
 
         if event_type == "chunk":
             await self._route_item(msg_id, TextDelta(data.get("chunk", "")))

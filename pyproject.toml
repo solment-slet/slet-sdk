@@ -1,6 +1,6 @@
 [project]
 name = "slet-sdk"
-version = "2.9.0"
+version = "2.10.0"
 authors = [
     { name = "Walter Kerrigan", email = "esolment@gmail.com" },
 ]
