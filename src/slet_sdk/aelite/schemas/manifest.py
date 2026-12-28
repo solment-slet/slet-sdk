@@ -83,5 +83,7 @@ class ConnectionManifest(BaseModel):
 
 
 class ThreadConnectionInfo(BaseModel):
+    #: With ``?agent=``: what to append to the thread id to reach that agent.
+    session_suffix: str | None = None
     manifest_version: str
     manifest: ConnectionManifest

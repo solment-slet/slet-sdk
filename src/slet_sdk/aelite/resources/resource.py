@@ -16,6 +16,7 @@ from .agents import AgentsResource
 from .threads import ThreadsResource
 from .tts import TTSResource
 from .devices import DevicesResource
+from .notes import NotesResource
 from .ocr import OCRResource
 from ..devices import Device
 from ..utils.device_info import get_device_string
@@ -33,6 +34,7 @@ class AeliteResource(BaseResource):
         self.threads = ThreadsResource(*args, **kwargs)
         self.tts = TTSResource(*args, **kwargs)
         self.devices = DevicesResource(*args, **kwargs)
+        self.notes = NotesResource(*args, **kwargs)
 
         # OCR-ресурс, владеет собственным сервисом и префиксом.
         ocr_args = list(args)
@@ -47,6 +49,7 @@ class AeliteResource(BaseResource):
         stream_mode: StreamMode | str = StreamMode.tokens,
         recursion: bool = True,
         manifest: AgentManifest | None = None,
+        agent: str | None = None,
     ) -> AgentSession:
         """Установить соединение с сессией.
 
@@ -79,6 +82,19 @@ class AeliteResource(BaseResource):
             SletClientError: Если нет права ``connect``. Без права на чтение
                 манифеста подключение идёт по минимальному манифесту.
         """
+
+        if agent is not None:
+            # One agent of the thread, e.g. a guest talking to a sub-agent.
+            thread_id = str(getattr(session_id, "id", session_id))
+            info = await self.threads.get_connection_info(UUID(thread_id), agent=agent)
+            suffix = info.session_suffix or ""
+            return await self._build_session_tree(
+                info.manifest,
+                {info.manifest.id: thread_id + suffix},
+                recursion=False,
+                device=get_device_string()[:64] if device is None else device,
+                stream_mode=stream_mode,
+            )
 
         if manifest is None:
             if isinstance(session_id, ThreadInfo):

@@ -2002,6 +2002,27 @@ class AgentManifest(BaseModel):
             "owner can change it."
         ),
     )
+    inherit_models_from: str | None = Field(
+        default=None,
+        description=(
+            "Id of another agent of this tree whose 'models' (and 'embeds') this "
+            "agent uses when its own lists are empty."
+        ),
+    )
+    notes_to: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Ids of agents of this tree (any level) this agent may leave notes "
+            "for. Adds the 'leave_note' tool. Notes from guests wait for review."
+        ),
+    )
+    note_delivery: Literal["queue", "notify"] = Field(
+        default="queue",
+        description=(
+            "Root only. 'queue': notes wait until somebody reads them. 'notify': "
+            "reviewers who are connected are told at once."
+        ),
+    )
     trusted_users: list[int] = Field(
         default_factory=list,
         description=(
@@ -2191,6 +2212,18 @@ class AgentManifest(BaseModel):
     )
 
     @model_validator(mode="after")
+    def _check_references(self):
+        if not self.sub_agents:
+            return self  # references of a sub-agent are checked by the root
+        ids = {a.id for a, _ in walk_agents(self)}
+        for agent, _ in walk_agents(self):
+            wanted = [*agent.notes_to, agent.inherit_models_from]
+            unknown = [a for a in wanted if a is not None and a not in ids]
+            if unknown:
+                raise ValueError(f"Agent '{agent.id}' refers to unknown agents: {unknown}")
+        return self
+
+    @model_validator(mode="after")
     def validate_device_settings(self):
         if any(sub.device_access for sub in self.sub_agents):
             raise ValueError("device_access can only be set on the root agent.")
@@ -2327,3 +2360,23 @@ class AgentManifest(BaseModel):
 
 
 AgentManifest.model_rebuild()
+
+def walk_agents(root: AgentManifest, path: str = ""):
+    """Yields (agent, session id suffix): "" for the root, "_a_b" for nested ones."""
+    yield root, path
+    for sub in root.sub_agents:
+        yield from walk_agents(sub, f"{path}_{sub.id}")
+
+
+def resolve_models(root: AgentManifest, agent: AgentManifest) -> AgentManifest:
+    """``agent`` with 'inherit_models_from' applied."""
+    seen: set[str] = set()
+    donor, models, embeds = agent, agent.models, agent.embeds
+    while (not models or not embeds) and donor.inherit_models_from and donor.inherit_models_from not in seen:
+        seen.add(donor.inherit_models_from)
+        donor = next((a for a, _ in walk_agents(root) if a.id == donor.inherit_models_from), donor)
+        models = models or donor.models
+        embeds = embeds or donor.embeds
+    if models is agent.models and embeds is agent.embeds:
+        return agent
+    return agent.model_copy(update={"models": models, "embeds": embeds})

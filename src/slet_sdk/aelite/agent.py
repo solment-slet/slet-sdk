@@ -227,6 +227,7 @@ class AgentSession:
 
         # id of a confirmation request -> task running on_tool_confirm
         self._confirm_tasks: dict[str, asyncio.Task] = {}
+        self._note_tasks: set[asyncio.Task] = set()
 
         # --- Client tool registry ---
         self._registered_tools: dict[str, Callable[..., Any]] = {}
@@ -1357,6 +1358,12 @@ class AgentSession:
         self.on_tool_confirm: (
             Callable[[ToolConfirmRequest], bool | Awaitable[bool]] | None
         ) = None
+        #: A new note waits for review (note_delivery="notify"). Gets a dict:
+        #: id, agent, author_name, text, question. ``question`` suits TTS, and
+        #: the next chat message of this user may answer it.
+        self.on_note: Callable[[dict], object] | None = None
+        #: A note was reviewed somewhere: dict with id and status.
+        self.on_note_resolved: Callable[[dict], object] | None = None
         self.on_server_error: (
             Callable[[ErrorResponse, str | None], None | Awaitable[None]]
         ) | None = None
@@ -1532,6 +1539,19 @@ class AgentSession:
             payload = data.get("payload", {})
             task = asyncio.create_task(self._handle_confirm(payload))
             self._confirm_tasks[payload.get("id")] = task
+
+        elif event_type in ("note_pending", "note_resolved"):
+            payload = data.get("payload", {})
+            callback = self.on_note if event_type == "note_pending" else self.on_note_resolved
+            if callback is not None:
+                try:
+                    result = callback(payload)
+                    if inspect.isawaitable(result):
+                        task = asyncio.create_task(result)
+                        self._note_tasks.add(task)
+                        task.add_done_callback(self._note_tasks.discard)
+                except Exception as e:
+                    self._report_callback_error(callback, e)
 
         elif event_type == "tool_confirm_cancel":
             task = self._confirm_tasks.get(data.get("payload", {}).get("id"))

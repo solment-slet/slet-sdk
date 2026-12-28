@@ -165,11 +165,11 @@ class ThreadsResource(BaseResource):
             schema=ThreadWithHistory,
         )
 
-    async def get_connection_info(self, thread_id: UUID) -> ThreadConnectionInfo:
+    async def get_connection_info(self, thread_id: UUID, agent: str | None = None) -> ThreadConnectionInfo:
         """Minimal manifest needed to connect. Requires only 'connect'."""
         return await self._request(
             "GET",
-            f"/threads/{thread_id}/connection",
+            f"/threads/{thread_id}/connection" + (f"?agent={agent}" if agent else ""),
             schema=ThreadConnectionInfo,
         )
 
