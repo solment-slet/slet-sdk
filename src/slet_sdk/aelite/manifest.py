@@ -1950,6 +1950,20 @@ class Rule(BaseModel):
         )
 
 
+class EnvelopeConfig(BaseModel):
+    """
+    Wraps user messages and triggers in tags that tell the model who wrote them,
+    from which device and when. Off by default: small single-user agents don't
+    need the extra tokens.
+    """
+
+    enabled: bool = False
+    fields: list[Literal["from", "user_id", "role", "device", "time"]] = Field(
+        default_factory=lambda: ["from", "role", "device", "time"],
+    )
+    timezone: str = Field(default="UTC", description="IANA name used for 'time'.")
+
+
 class AgentManifest(BaseModel):
     """
     Complete declarative description of an agent and its capabilities.
@@ -2023,6 +2037,7 @@ class AgentManifest(BaseModel):
             "reviewers who are connected are told at once."
         ),
     )
+    envelope: EnvelopeConfig = Field(default_factory=EnvelopeConfig)
     trusted_users: list[int] = Field(
         default_factory=list,
         description=(
