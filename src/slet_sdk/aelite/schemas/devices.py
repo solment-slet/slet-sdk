@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -36,3 +38,17 @@ class TrustedDeviceInfo(BaseModel):
     tags: list[str]
     can_manage: bool
     current: bool = False
+    #: Last time it presented its secret; None if it never did after trusting.
+    last_seen: datetime | None = None
+
+
+class ConnectedDeviceInfo(BaseModel):
+    """A device a thread remembers because it connected to it."""
+
+    key: str
+    user_id: str
+    user_name: str
+    name: str
+    online: bool
+    persistent: bool
+    last_seen: datetime

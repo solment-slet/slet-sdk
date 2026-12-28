@@ -1,7 +1,14 @@
 """Trusted devices of the current user."""
 from __future__ import annotations
 
-from slet_sdk.aelite.schemas.devices import TrustedDeviceInfo, TrustRequestInfo
+from urllib.parse import quote
+from uuid import UUID
+
+from slet_sdk.aelite.schemas.devices import (
+    ConnectedDeviceInfo,
+    TrustedDeviceInfo,
+    TrustRequestInfo,
+)
 from slet_sdk.core.mixins import BaseResource
 from slet_sdk.schemas.auth import StepUpResponse
 
@@ -15,6 +22,20 @@ class DevicesResource(BaseResource):
     def _proof(self) -> dict[str, str]:
         secret = self._client.device_store.load()
         return {"X-Device-Secret": secret} if secret else {}
+
+    async def connected(self, thread_id: UUID | str) -> list[ConnectedDeviceInfo]:
+        """Devices the thread remembers, online and offline."""
+        data = await self._request("GET", f"/threads/{thread_id}/devices")
+        return [ConnectedDeviceInfo(**d) for d in data["devices"]]
+
+    async def forget(self, thread_id: UUID | str, key: str) -> None:
+        """Removes one offline device from the thread. Does not revoke its trust."""
+        await self._request("DELETE", f"/threads/{thread_id}/devices?key={quote(key, safe='')}")
+
+    async def forget_offline(self, thread_id: UUID | str) -> int:
+        """Removes all offline devices (the owner: everybody's, others: their own)."""
+        data = await self._request("DELETE", f"/threads/{thread_id}/devices")
+        return data["removed"]
 
     async def trust_this_device(self, *, name: str, password: str, tags: list[str] | None = None) -> str:
         """
