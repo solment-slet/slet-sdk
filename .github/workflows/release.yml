@@ -3,6 +3,7 @@ name: Release
 on:
   release:
     types: [published]  # on Release
+  workflow_dispatch:
 
 jobs:
   build:
