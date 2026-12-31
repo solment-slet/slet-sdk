@@ -1,38 +1,51 @@
 [project]
 name = "slet-sdk"
-version = "2.10.0"
+version = "2.11.0"
 authors = [
     { name = "Walter Kerrigan", email = "esolment@gmail.com" },
 ]
 requires-python = ">=3.11,<4"
 license = { file = "LICENSE" }
 dependencies = [
-    "aiofiles>=24.1,<26",
     "httpx>=0.28,<1",
-    "loguru>=0.7.2,<0.8", # <0.8 for compatibility with fastembed
     "pydantic[email]>=2.9,<3",
-    "websockets>=15,<17",
-    "requests>=2.32,<3",
-    "system-info>=2.0.3,<3",
-    "uvicorn>=0.34,<1",
-    "fastapi>=0.137.2,<1",
     "typing-extensions>=4.16.0,<5",
+    "websockets>=15,<17",
 ]
 
 [dependency-groups]
-test-stack = [
-    "sentence-transformers>=6.0.0", # for local reranker server
-    "fastembed",
-    "redis"
-]
+# Тесты: этого достаточно для tests_offline
 tests = [
     "pytest",
     "pytest-asyncio",
+]
+# Локальное окружение для tests/e2e: embed/reranker-серверы и Redis
+test-stack = [
+    { include-group = "tests" },
+    "fastapi>=0.137.2,<1",
+    "uvicorn>=0.34,<1",
+    "fastembed",
+    "sentence-transformers>=6.0.0",
+    "numpy",
+    "redis",
     "python-dotenv",
 ]
+# manifest_composer (в wheel не входит)
+composer = [
+    "fastapi>=0.137.2,<1",
+    "uvicorn>=0.34,<1",
+]
+# Ручные скрипты tests/main.py, tests/ocr.py, tests/prepare*.py
+scripts = [
+    "aioconsole",
+    "numpy",
+    "opencv-python",
+    "pillow",
+]
 dev = [
-    {include-group = "test-stack"},
-    {include-group = "tests"},
+    { include-group = "test-stack" },
+    { include-group = "composer" },
+    { include-group = "scripts" },
 ]
 
 [tool.pytest.ini_options]
