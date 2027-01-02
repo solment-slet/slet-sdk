@@ -1837,6 +1837,54 @@ class SileroTTSConfig(BaseModel):
 TTSConfig = Annotated[PiperTTSConfig | SileroTTSConfig, Field(discriminator="engine")]
 
 
+class STTConfig(BaseModel):
+    """
+    Speech input of the voice clients (slet-voice), so that an agent does not
+    have to be tuned again on every device.
+
+    Every field is optional: None keeps the default of the client. Settings the
+    client application sets itself take precedence over these.
+    """
+
+    mode: Literal["local", "server"] | None = Field(
+        default=None,
+        description="Where speech is recognized at first. A device without a "
+        "local model uses the server.",
+    )
+    head: Literal["e2e", "raw"] | None = Field(
+        default=None,
+        description="e2e: punctuation and normalized text; raw: plain words.",
+    )
+
+    # Voice activity detection
+    auto_detect: bool | None = Field(
+        default=None,
+        description="Detect utterances automatically. False: push-to-talk only.",
+    )
+    vad_threshold: float | None = Field(default=None, ge=0, le=1)
+    speech_start_ms: int | None = Field(default=None, ge=0, le=10_000)
+    barge_in_ms: int | None = Field(default=None, ge=0, le=10_000)
+    preroll_ms: int | None = Field(default=None, ge=0, le=10_000)
+
+    # End of turn
+    smart_turn: bool | None = Field(
+        default=None,
+        description="Ask the end-of-turn model; False: the max_pause_ms timer alone.",
+    )
+    turn_check_ms: int | None = Field(default=None, ge=0, le=60_000)
+    turn_threshold: float | None = Field(default=None, ge=0, le=1)
+    max_pause_ms: int | None = Field(default=None, ge=100, le=60_000)
+    max_utterance_ms: int | None = Field(default=None, ge=1000, le=600_000)
+
+    # Activation
+    wake_words: list[str] | None = Field(
+        default=None,
+        max_length=50,
+        description="Words or phrases that start a dialogue; [] - none needed.",
+    )
+    wake_timeout_ms: int | None = Field(default=None, ge=0, le=3_600_000)
+
+
 class Components(BaseModel):
     """
     Optional peripheral components attached to the agent.
@@ -1850,6 +1898,11 @@ class Components(BaseModel):
         description="Text-to-Speech configuration. TTS is enabled when this is set "
         "(PiperTTSConfig or SileroTTSConfig, selected by ``engine``); "
         "None disables it.",
+    )
+    stt: STTConfig | None = Field(
+        default=None,
+        description="Speech-to-Text and turn detection settings of voice clients. "
+        "None: the clients' own defaults.",
     )
 
 
@@ -2210,7 +2263,7 @@ class AgentManifest(BaseModel):
     )
     components: Components | None = Field(
         default=None,
-        description="Optional peripheral components (TTS; future: OCR, ASR).",
+        description="Optional peripheral components (TTS, STT).",
     )
 
     device_tools: DeviceToolsConfig = Field(

@@ -18,6 +18,7 @@ from .tts import TTSResource
 from .devices import DevicesResource
 from .notes import NotesResource
 from .ocr import OCRResource
+from .stt import STTResource
 from ..devices import Device
 from ..utils.device_info import get_device_string
 
@@ -40,6 +41,11 @@ class AeliteResource(BaseResource):
         ocr_args = list(args)
         ocr_args[1] = args[0].api_versions.ocr
         self.ocr = OCRResource(*ocr_args, **kwargs)
+
+        # STT: тоже отдельный сервис.
+        stt_args = list(args)
+        stt_args[1] = args[0].api_versions.stt
+        self.stt = STTResource(*stt_args, **kwargs)
 
     async def connect(
         self,

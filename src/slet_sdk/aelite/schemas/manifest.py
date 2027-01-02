@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from slet_sdk.aelite.manifest import AgentManifest, ToolParam
+from slet_sdk.aelite.manifest import AgentManifest, Components, ToolParam
 from slet_sdk.aelite.manifest_patch import PatchOp
 
 AgentUpdateMode = Literal["skip", "if_allowed", "required"]
@@ -52,6 +52,8 @@ class ConnectionManifest(BaseModel):
     inherit_tools_from: list[str] = Field(default_factory=list)
     allow_client_override: bool = False
     requires_client_models: bool = False
+    #: Voice settings (TTS, STT): a guest's device needs them too, no secrets.
+    components: Components | None = None
 
     @classmethod
     def from_manifest(cls, manifest: AgentManifest) -> "ConnectionManifest":
@@ -79,6 +81,7 @@ class ConnectionManifest(BaseModel):
             inherit_tools_from=list(manifest.inherit_tools_from),
             allow_client_override=override,
             requires_client_models=override and not manifest.models,
+            components=manifest.components,
         )
 
 

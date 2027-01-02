@@ -8,7 +8,8 @@ import pathlib
 import pytest
 
 from _fakes import FakeWebSocket, error_reply, reply
-from slet_sdk.aelite.manifest import PiperTTSConfig, SileroTTSConfig
+from slet_sdk.aelite.manifest import AgentManifest, PiperTTSConfig, SileroTTSConfig, STTConfig
+from slet_sdk.aelite.schemas.manifest import ConnectionManifest
 from slet_sdk.aelite.resources.ocr import OCRResource
 from slet_sdk.aelite.schemas.ocr import OCRResponse, VLOCRResponse, VLTask
 from slet_sdk.aelite.types import TTSStreamConfig
@@ -366,3 +367,98 @@ async def test_abandoning_the_stream_stops_the_sender(client, ws):
     await asyncio.sleep(0.05)
     assert len(produced) <= count + 1  # sender cancelled, no further consumption
     assert sock.closed
+
+
+# ======================================================================== STT
+
+STT = "/stt/transcribe"
+
+
+async def test_transcribe_sends_the_audio_as_the_body(client, server):
+    server.on("POST", STT, reply({"text": "Привет.", "duration_ms": 1000, "asr_ms": 5}))
+
+    result = await client.aelite.stt.transcribe(b"\x01\x00" * 100, head="raw")
+
+    assert result.text == "Привет."
+    req = server.requests[0]
+    assert req.headers["content-type"] == "application/octet-stream"
+    assert req.headers["authorization"].startswith("Bearer ")
+    assert req.query == {"sample_rate": ["16000"], "head": ["raw"]}
+    assert req.content == b"\x01\x00" * 100
+
+
+def stt_server(payload: dict, socket: FakeWebSocket) -> None:
+    """Answers every utterance with the number of bytes it got."""
+    if payload["type"] == "end":
+        size = 0
+        for item in socket.sent:
+            if isinstance(item, bytes):
+                size += len(item)
+            elif json.loads(item)["type"] == "start":
+                size = 0
+        socket.push({"type": "final", "id": payload["id"], "text": str(size)})
+
+
+async def test_stt_session_reuses_one_connection(client, ws):
+    ws.default_responder = stt_server
+    async with client.aelite.stt.session() as session:
+        for utterance in (1, 2):
+            await session.start(utterance)
+            await session.send(utterance, b"\x00" * 100)
+            await session.send(utterance, b"\x00" * 60)
+            assert await session.finish(utterance) == "160"
+    assert len(ws.connect_calls) == 1
+    assert ws.connect_calls[0].url.endswith("/stt/transcribe/ws")
+
+
+async def test_stt_session_sends_the_utterance_again_after_a_lost_connection(client, ws):
+    ws.default_responder = stt_server
+    async with client.aelite.stt.session() as session:
+        await session.start(1)
+        await session.send(1, b"\x00" * 100)
+        ws.sockets[0].drop()
+        await asyncio.sleep(0.01)
+        await session.send(1, b"\x00" * 60)
+        assert await session.finish(1) == "160"
+    assert len(ws.connect_calls) == 2
+
+
+async def test_stt_session_resends_an_utterance_interrupted_by_a_retry(client, ws):
+    """The server collects one utterance at a time."""
+    ws.default_responder = stt_server
+    async with client.aelite.stt.session() as session:
+        await session.start(1)
+        await session.send(1, b"\x00" * 100)
+        await session.start(2)
+        await session.send(2, b"\x00" * 60)
+        assert await session.finish(1) == "100"
+        await session.send(2, b"\x00" * 40)
+        assert await session.finish(2) == "100"
+
+
+async def test_stt_session_reports_a_server_error(client, ws):
+    def failing(payload, socket):
+        if payload["type"] == "end":
+            socket.push({"type": "error", "id": payload["id"], "message": "boom"})
+
+    ws.default_responder = failing
+    async with client.aelite.stt.session() as session:
+        await session.start(1)
+        with pytest.raises(RuntimeError, match="boom"):
+            await session.finish(1)
+
+
+def test_stt_component_reaches_clients_that_cannot_read_the_manifest():
+    manifest = AgentManifest(
+        id="voice",
+        models=[{"base_url": "http://llm", "model": "m", "api_key": "k"}],
+        components={"stt": {"mode": "server", "wake_words": ["ассистент"]}},
+    )
+    minimal = ConnectionManifest.from_manifest(manifest)
+    assert minimal.components.stt.wake_words == ["ассистент"]
+    assert minimal.components.stt.vad_threshold is None
+
+
+def test_stt_config_rejects_values_out_of_range():
+    with pytest.raises(ValueError):
+        STTConfig(vad_threshold=1.5)

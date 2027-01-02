@@ -78,6 +78,40 @@ AgentManifest(
 - История треда общая: `device_access` не скрывает прошлые ответы агента.
 - `tags`, `kind`, `location` устройство объявляет само.
 
+## Распознавание речи (STT)
+
+`client.aelite.stt` — GigaAM на сервере (`stt-service`). Звук: PCM 16 бит моно; `transcribe`
+и `transcribe_stream` принимают также WAV с любой частотой.
+
+```python
+stt = client.aelite.stt
+
+result = await stt.transcribe(pathlib.Path("meeting.wav"))     # весь текст и сегменты
+async for event in stt.transcribe_stream(long_audio):          # текст по мере распознавания
+    print(event.type, event.text)
+async for event in stt.stream(microphone_chunks()):            # в реальном времени, 16 кГц
+    print(event.type, event.text)                              # partial, segment, final
+
+async with stt.session() as session:                           # много коротких реплик
+    await session.start(1)
+    await session.send(1, pcm)
+    text = await session.finish(1)
+```
+
+Настройки голоса агента задаются в манифесте и доходят до всех его устройств:
+
+```yaml
+components:
+  stt:
+    mode: server          # или local
+    head: e2e             # или raw
+    wake_words: ["ассистент"]
+    vad_threshold: 0.7
+    max_pause_ms: 1500
+```
+
+Не заданные поля остаются по умолчанию на клиенте. Все поля: `STTConfig` в `aelite/manifest.py`.
+
 ## Idea
 
 ```python

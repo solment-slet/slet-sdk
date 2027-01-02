@@ -6,6 +6,7 @@ class ApiPrefixes:
     identify: str = "identify/v1"
     aelite: str = "aelite/v1"
     ocr: str = "ocr"
+    stt: str = "stt"
 
     def __post_init__(self) -> None:
         for field in fields(self):
